@@ -48,6 +48,7 @@ mod art_vhs;
 mod art_adjacency;
 mod art_iridescence;
 mod art_impact;
+mod art_shadows;
 mod wave25f_parity;
 
 fn main() ~ Console {
@@ -262,6 +263,14 @@ fn main() ~ Console {
     same = same + kit::report("art_impact", all39, 0x44af93a563af88da);
     all = all + 1;
 
+    let (a40, b40, c40, d40, all40, ctrl40) = art_shadows::run_shadows_parity();
+    let mut sh_ok: i32 = kit::report("art_shadows", all40, 0xe4e3f2a0c68a8b95);
+    if a40 != 0xc9d06dcc6288af9c || b40 != 0xc2a4c593ac934eb0 || c40 != 0xe0629a26d7b23590 || d40 != 0xb4a80423c4c17703 {
+        sh_ok = 0;
+    }
+    same = same + sh_ok;
+    all = all + 1;
+
     // Controls: each module must reject a different frame or tiny parameter perturbation.
     let mut control: i32 = 0;
     if art_scene::lit_hash(1, 256, 144) != 0x8e70a9159d2007bf { control = 1; }
@@ -310,6 +319,7 @@ fn main() ~ Console {
     if ctrl37 == 0xd800d72ca549c553 && ctrl37 != b37 { planted = planted + 1; }
     if ctrl38 == 0x01468a0fee937d0a && ctrl38 != a38 { planted = planted + 1; }
     if ctrl39 == 0x1a5789d12874b953 && ctrl39 != a39 { planted = planted + 1; }
+    if ctrl40 == 0x6b690592240bcb4f && ctrl40 != a40 { planted = planted + 1; }
     println!("planted controls rejected: {} of {}", planted, all);
 
     let metrics_ok: i32 = art_metrics::metrics_identities_ok();

@@ -75,9 +75,9 @@ jobs:
       - run: |
           buildc build --release native/bld
           ./native/bld/target/release/main | tee native-bld-out.txt
-          grep -q "^modules identical to the C++: 39 of 39$" native-bld-out.txt
+          grep -q "^modules identical to the C++: 40 of 40$" native-bld-out.txt
           grep -q "differs from the frame 0 pin: 1 of 1$" native-bld-out.txt
-          grep -q "^planted controls rejected: 39 of 39$" native-bld-out.txt
+          grep -q "^planted controls rejected: 40 of 40$" native-bld-out.txt
           grep -q "^art metrics identities verified: 1 of 1$" native-bld-out.txt
           grep -q "^parity invariants verified: 2 of 2$" native-bld-out.txt
       - run: python -m pytest -q -p no:cacheprovider --import-mode=importlib packages/world/tests/test_wave25f_buildlang_parity.py packages/world/tests/test_wave27c_cross_api_parity.py packages/world/tests/test_wave59d_engine_kernels.py packages/world/tests/test_wave80a_engine_batch2.py
@@ -89,9 +89,13 @@ jobs:
         env:
           NATIVE_BLD_REQUIRE: '1'
           BUILDC: buildc
-      # Low Water's world generator is BuildLang: the same seed must give the same bytes, every river
-      # must run downhill to water, and a planted uphill river must fail (linux has node 20+ on the runner).
-      - run: node --test games/low-water/world/tests/world.test.mjs
+      # Low Water's world generator and moral settlement civ layer are BuildLang:
+      # the same seed must give the same bytes, every river must run downhill to water,
+      # and planted failing controls must be rejected fail-closed.
+      - run: |
+          node --test games/low-water/world/tests/world.test.mjs
+          node --test games/low-water/world/tests/coastal-civ.test.mjs
+          node --test games/low-water/world/tests/moral-settlement-civ.test.mjs
         env:
           BUILDC: buildc
       # The fourier lettering kernel is BuildLang: its resampling, descriptors, pixel-error cut and alignment must

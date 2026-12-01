@@ -1,0 +1,924 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// Module #40: cascaded shadow maps, CPU subpixel shadow-map rasterizer,
+// Hard/PCF/PCSS shadow lookup, and screen-space contact shadows
+// (native/src/renderer/shadows.cpp, native/src/renderer/shadow_raster.cpp).
+
+struct M40D3 { x: f64, y: f64, z: f64 }
+struct M40V3 { x: f32, y: f32, z: f32 }
+struct M40V4 { x: f32, y: f32, z: f32, w: f32 }
+
+struct M40Cascade {
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    radius: f64,
+    z_near: f64,
+    z_far: f64,
+    split: f64,
+    fit_range: f64,
+}
+
+struct M40CascadeSet {
+    lx: f64, ly: f64, lz: f64,
+    rx: f64, ry: f64, rz: f64,
+    ux: f64, uy: f64, uz: f64,
+    size: i32,
+    c: Vec<M40Cascade>,
+}
+
+struct M40Camera {
+    ex: f32, ey: f32, ez: f32,
+    cx: f32, cy: f32, cz: f32,
+    ux: f32, uy: f32, uz: f32,
+    fovy: f32,
+    aspect: f32,
+    near_z: f32,
+    far_z: f32,
+}
+
+struct M40Scene {
+    px: Vec<f32>,
+    py: Vec<f32>,
+    pz: Vec<f32>,
+    idx: Vec<i32>,
+}
+
+struct M40ShadowMap {
+    size: i32,
+    depth: Vec<f32>,
+    tri: Vec<u32>,
+}
+
+fn m40_d3(x: f64, y: f64, z: f64) -> M40D3 { M40D3 { x: x, y: y, z: z } }
+fn m40_v3(x: f32, y: f32, z: f32) -> M40V3 { M40V3 { x: x, y: y, z: z } }
+
+fn m40_dotd(a: M40D3, b: M40D3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn m40_subd(a: M40D3, b: M40D3) -> M40D3 { m40_d3(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn m40_addd(a: M40D3, b: M40D3, s: f64) -> M40D3 { m40_d3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s) }
+fn m40_crossd(a: M40D3, b: M40D3) -> M40D3 {
+    m40_d3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+fn m40_unitd(a: M40D3) -> M40D3 {
+    let l: f64 = sqrt(m40_dotd(a, a));
+    m40_d3(a.x / l, a.y / l, a.z / l)
+}
+
+fn m40_mind(a: f64, b: f64) -> f64 { if b < a { return b; } a }
+fn m40_maxd(a: f64, b: f64) -> f64 { if a < b { return b; } a }
+fn m40_clampd(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    x
+}
+
+fn m40_absf(x: f32) -> f32 { if x < 0.0 as f32 { return (0.0 as f32) - x; } x }
+fn m40_minf(a: f32, b: f32) -> f32 { if b < a { return b; } a }
+fn m40_maxf(a: f32, b: f32) -> f32 { if a < b { return b; } a }
+fn m40_mini(a: i32, b: i32) -> i32 { if b < a { return b; } a }
+fn m40_maxi(a: i32, b: i32) -> i32 { if a < b { return b; } a }
+fn m40_absi(x: i32) -> i32 { if x < 0 { return 0 - x; } x }
+
+fn m40_dotf(a: M40V3, b: M40V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn m40_subf(a: M40V3, b: M40V3) -> M40V3 { m40_v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn m40_addf(a: M40V3, b: M40V3) -> M40V3 { m40_v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+fn m40_mulf(a: M40V3, s: f32) -> M40V3 { m40_v3(a.x * s, a.y * s, a.z * s) }
+fn m40_crossf(a: M40V3, b: M40V3) -> M40V3 {
+    m40_v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+fn m40_normf(a: M40V3) -> M40V3 {
+    let l: f32 = sqrt(m40_dotf(a, a) as f64) as f32;
+    if l > (0.0 as f32) {
+        return m40_v3(a.x / l, a.y / l, a.z / l);
+    }
+    m40_v3(0.0 as f32, 0.0 as f32, 0.0 as f32)
+}
+
+// IEEE-754 round-to-nearest-even matching C++ std::nearbyint(float)
+fn m40_nearbyint_f32(x: f32) -> f32 {
+    let xd: f64 = x as f64;
+    let fl: f64 = floor(xd);
+    let frac: f64 = xd - fl;
+    if frac < 0.5 { return fl as f32; }
+    if frac > 0.5 { return (fl + 1.0) as f32; }
+    let half: f64 = floor(fl * 0.5);
+    if fl - half * 2.0 == 0.0 {
+        return fl as f32;
+    }
+    (fl + 1.0) as f32
+}
+
+fn m40_fnv_start() -> u64 { 1469598103934665603 }
+
+fn m40_fnv_u8(h0: u64, b: u64) -> u64 {
+    let h: u64 = h0 ^ b;
+    h.wrapping_mul(1099511628211)
+}
+
+fn m40_fnv_u32(h0: u64, v: u32) -> u64 {
+    let mut h: u64 = h0;
+    let mut k: u32 = 0;
+    while k < 4 {
+        h = m40_fnv_u8(h, ((v >> (8 * k)) & 255) as u64);
+        k = k + 1;
+    }
+    h
+}
+
+fn m40_fnv_u64(h0: u64, v: u64) -> u64 {
+    let lo: u32 = (v & 4294967295) as u32;
+    let hi: u32 = ((v >> 32) & 4294967295) as u32;
+    m40_fnv_u32(m40_fnv_u32(h0, lo), hi)
+}
+
+fn m40_fnv_f32(h0: u64, v: f32) -> u64 {
+    let b: u32 = v.to_bits();
+    m40_fnv_u32(h0, b)
+}
+
+fn m40_fnv_f64_as_f32(h0: u64, v: f64) -> u64 {
+    m40_fnv_f32(h0, v as f32)
+}
+
+fn m40_to_light(cs: &M40CascadeSet, p: M40D3) -> M40D3 {
+    let rx: f64 = cs.rx; let ry: f64 = cs.ry; let rz: f64 = cs.rz;
+    let ux: f64 = cs.ux; let uy: f64 = cs.uy; let uz: f64 = cs.uz;
+    let lx: f64 = cs.lx; let ly: f64 = cs.ly; let lz: f64 = cs.lz;
+    m40_d3(
+        p.x * rx + p.y * ry + p.z * rz,
+        p.x * ux + p.y * uy + p.z * uz,
+        p.x * lx + p.y * ly + p.z * lz
+    )
+}
+
+fn m40_cascade_matrix(cs: &M40CascadeSet, k: i32) -> Vec<f32> {
+    let q: M40Cascade = cs.c[k];
+    let r: f64 = q.radius;
+    let dz: f64 = q.z_far - q.z_near;
+    let mut m: Vec<f32> = Vec::new();
+    m.push((cs.rx / r) as f32);
+    m.push((cs.ry / r) as f32);
+    m.push((cs.rz / r) as f32);
+    m.push((-q.cx / r) as f32);
+    m.push((cs.ux / r) as f32);
+    m.push((cs.uy / r) as f32);
+    m.push((cs.uz / r) as f32);
+    m.push((-q.cy / r) as f32);
+    m.push((cs.lx / dz) as f32);
+    m.push((cs.ly / dz) as f32);
+    m.push((cs.lz / dz) as f32);
+    m.push((-q.z_near / dz) as f32);
+    m.push(0.0 as f32);
+    m.push(0.0 as f32);
+    m.push(0.0 as f32);
+    m.push(1.0 as f32);
+    m
+}
+
+fn m40_fit_cascades(cam: &M40Camera, light_dir: M40D3, shadow_far: f64, size: i32, stable: i32) -> M40CascadeSet {
+    let light: M40D3 = m40_unitd(light_dir);
+    let s: f64 = if light.z >= 0.0 { 1.0 } else { -1.0 };
+    let a: f64 = -1.0 / (s + light.z);
+    let b: f64 = light.x * light.y * a;
+    let right: M40D3 = m40_d3(1.0 + s * light.x * light.x * a, s * b, -s * light.x);
+    let up: M40D3 = m40_d3(b, s + light.y * light.y * a, -light.y);
+
+    let eye: M40D3 = m40_d3(cam.ex as f64, cam.ey as f64, cam.ez as f64);
+    let center: M40D3 = m40_d3(cam.cx as f64, cam.cy as f64, cam.cz as f64);
+    let cam_up: M40D3 = m40_d3(cam.ux as f64, cam.uy as f64, cam.uz as f64);
+    let f: M40D3 = m40_unitd(m40_subd(center, eye));
+    let sv: M40D3 = m40_unitd(m40_crossd(f, cam_up));
+    let uv: M40D3 = m40_crossd(sv, f);
+    let near_z: f64 = cam.near_z as f64;
+    let ty: f64 = tan(0.5 * (cam.fovy as f64));
+    let tx: f64 = ty * (cam.aspect as f64);
+
+    let mut cs: M40CascadeSet = M40CascadeSet {
+        lx: light.x, ly: light.y, lz: light.z,
+        rx: right.x, ry: right.y, rz: right.z,
+        ux: up.x, uy: up.y, uz: up.z,
+        size: size,
+        c: Vec::new(),
+    };
+
+    let k_caster_reach: f64 = 50.0;
+    let mut prev: f64 = near_z;
+    let mut k: i32 = 0;
+    while k < 4 {
+        let fi: f64 = ((k + 1) as f64) / 4.0;
+        let split: f64 = 0.75 * near_z * pow(shadow_far / near_z, fi) + 0.25 * (near_z + (shadow_far - near_z) * fi);
+
+        let mut cxv: Vec<f64> = Vec::new();
+        let mut cyv: Vec<f64> = Vec::new();
+        let mut czv: Vec<f64> = Vec::new();
+        let mut di: i32 = 0;
+        while di < 2 {
+            let d: f64 = if di == 0 { prev } else { split };
+            let mut sxi: i32 = 0;
+            while sxi < 2 {
+                let sx: f64 = if sxi == 0 { -1.0 } else { 1.0 };
+                let mut syi: i32 = 0;
+                while syi < 2 {
+                    let sy: f64 = if syi == 0 { -1.0 } else { 1.0 };
+                    let p: M40D3 = m40_addd(m40_addd(m40_addd(eye, f, d), sv, sx * tx * d), uv, sy * ty * d);
+                    cxv.push(p.x);
+                    cyv.push(p.y);
+                    czv.push(p.z);
+                    syi = syi + 1;
+                }
+                sxi = sxi + 1;
+            }
+            di = di + 1;
+        }
+
+        let mut q: M40Cascade = M40Cascade {
+            cx: 0.0, cy: 0.0, cz: 0.0,
+            radius: 1.0, z_near: 0.0, z_far: 1.0, split: split, fit_range: 0.0,
+        };
+
+        if stable != 0 {
+            let mut mid: M40D3 = m40_d3(0.0, 0.0, 0.0);
+            let mut m: i32 = 0;
+            while m < 8 {
+                let p: M40D3 = m40_d3(cxv[m], cyv[m], czv[m]);
+                mid = m40_addd(mid, p, 1.0 / 8.0);
+                m = m + 1;
+            }
+            let mut r: f64 = 0.0;
+            m = 0;
+            while m < 8 {
+                let p: M40D3 = m40_d3(cxv[m], cyv[m], czv[m]);
+                let dp: M40D3 = m40_subd(p, mid);
+                r = m40_maxd(r, sqrt(m40_dotd(dp, dp)));
+                m = m + 1;
+            }
+            q.radius = ceil(r * 64.0) / 64.0;
+            let mut c: M40D3 = m40_to_light(&cs, mid);
+            let texel: f64 = 2.0 * q.radius / (size as f64);
+            c.x = floor(c.x / texel) * texel;
+            c.y = floor(c.y / texel) * texel;
+            q.cx = c.x; q.cy = c.y; q.cz = c.z;
+            q.z_near = c.z - q.radius - k_caster_reach;
+            q.z_far = c.z + q.radius;
+        } else {
+            let mut lox: f64 = 1.0e300; let mut loy: f64 = 1.0e300; let mut loz: f64 = 1.0e300;
+            let mut hix: f64 = -1.0e300; let mut hiy: f64 = -1.0e300; let mut hiz: f64 = -1.0e300;
+            let mut m: i32 = 0;
+            while m < 8 {
+                let p: M40D3 = m40_d3(cxv[m], cyv[m], czv[m]);
+                let l: M40D3 = m40_to_light(&cs, p);
+                lox = m40_mind(lox, l.x); loy = m40_mind(loy, l.y); loz = m40_mind(loz, l.z);
+                hix = m40_maxd(hix, l.x); hiy = m40_maxd(hiy, l.y); hiz = m40_maxd(hiz, l.z);
+                m = m + 1;
+            }
+            q.cx = 0.5 * (lox + hix);
+            q.cy = 0.5 * (loy + hiy);
+            q.cz = 0.5 * (loz + hiz);
+            q.radius = 0.5 * m40_maxd(hix - lox, hiy - loy);
+            q.z_near = loz - k_caster_reach;
+            q.z_far = hiz;
+        }
+
+        cs.c.push(q);
+        prev = split;
+        k = k + 1;
+    }
+    cs
+}
+
+fn m40_enclose(cs: &mut M40CascadeSet, sc: &M40Scene) {
+    let mut lo: f64 = 1.0e300;
+    let mut hi: f64 = -1.0e300;
+    let n: usize = sc.px.len();
+    let mut i: usize = 0;
+    while i < n {
+        let z: f64 = (sc.px[i] as f64) * cs.lx + (sc.py[i] as f64) * cs.ly + (sc.pz[i] as f64) * cs.lz;
+        lo = m40_mind(lo, z);
+        hi = m40_maxd(hi, z);
+        i = i + 1;
+    }
+    if lo > hi { return; }
+    let mut k: i32 = 0;
+    while k < 4 {
+        let mut q: M40Cascade = cs.c[k];
+        let before: f64 = q.z_far - q.z_near;
+        let mut zn: f64 = q.z_near;
+        let mut zf: f64 = q.z_far;
+        let mut pass: i32 = 0;
+        while pass < 2 {
+            let margin: f64 = 0.01 * (zf - zn);
+            zn = m40_mind(q.z_near, lo - margin);
+            zf = m40_maxd(q.z_far, hi + margin);
+            pass = pass + 1;
+        }
+        q.fit_range = before;
+        q.z_near = zn;
+        q.z_far = zf;
+        cs.c[k] = q;
+        k = k + 1;
+    }
+}
+
+fn m40_cascade_of(cs: &M40CascadeSet, view_depth: f64) -> i32 {
+    let mut k: i32 = 0;
+    while k < 4 {
+        if view_depth <= cs.c[k].split { return k; }
+        k = k + 1;
+    }
+    -1
+}
+
+fn m40_rasterize_cascade(sc: &M40Scene, cs: &M40CascadeSet, k: i32, bits: i32) -> M40ShadowMap {
+    let size: i32 = cs.size;
+    let total: i32 = size * size;
+    let mut depth: Vec<f32> = Vec::new();
+    let mut tri: Vec<u32> = Vec::new();
+    let mut i: i32 = 0;
+    while i < total {
+        depth.push(1.0 as f32);
+        tri.push(0);
+        i = i + 1;
+    }
+
+    let mat: Vec<f32> = m40_cascade_matrix(cs, k);
+    let q: f32 = if bits > 0 { (1 << bits) as f32 } else { 0.0 as f32 };
+    let sf: f32 = size as f32;
+    let n_idx: usize = sc.idx.len();
+    let mut tri_idx: u32 = 0;
+    let mut pos: usize = 0;
+    while pos + 2 < n_idx {
+        let i0: i32 = sc.idx[pos];
+        let i1: i32 = sc.idx[pos + 1];
+        let i2: i32 = sc.idx[pos + 2];
+
+        let p0x: f32 = sc.px[i0]; let p0y: f32 = sc.py[i0]; let p0z: f32 = sc.pz[i0];
+        let p1x: f32 = sc.px[i1]; let p1y: f32 = sc.py[i1]; let p1z: f32 = sc.pz[i1];
+        let p2x: f32 = sc.px[i2]; let p2y: f32 = sc.py[i2]; let p2z: f32 = sc.pz[i2];
+
+        let x0c: f32 = mat[0] * p0x + mat[1] * p0y + mat[2] * p0z + mat[3];
+        let y0c: f32 = mat[4] * p0x + mat[5] * p0y + mat[6] * p0z + mat[7];
+        let sz0: f32 = mat[8] * p0x + mat[9] * p0y + mat[10] * p0z + mat[11];
+        let mut sx0: f32 = (x0c * (0.5 as f32) + (0.5 as f32)) * sf;
+        let mut sy0: f32 = ((1.0 as f32) - (y0c * (0.5 as f32) + (0.5 as f32))) * sf;
+        if q > (0.0 as f32) { sx0 = m40_nearbyint_f32(sx0 * q) / q; sy0 = m40_nearbyint_f32(sy0 * q) / q; }
+
+        let x1c: f32 = mat[0] * p1x + mat[1] * p1y + mat[2] * p1z + mat[3];
+        let y1c: f32 = mat[4] * p1x + mat[5] * p1y + mat[6] * p1z + mat[7];
+        let sz1: f32 = mat[8] * p1x + mat[9] * p1y + mat[10] * p1z + mat[11];
+        let mut sx1: f32 = (x1c * (0.5 as f32) + (0.5 as f32)) * sf;
+        let mut sy1: f32 = ((1.0 as f32) - (y1c * (0.5 as f32) + (0.5 as f32))) * sf;
+        if q > (0.0 as f32) { sx1 = m40_nearbyint_f32(sx1 * q) / q; sy1 = m40_nearbyint_f32(sy1 * q) / q; }
+
+        let x2c: f32 = mat[0] * p2x + mat[1] * p2y + mat[2] * p2z + mat[3];
+        let y2c: f32 = mat[4] * p2x + mat[5] * p2y + mat[6] * p2z + mat[7];
+        let sz2: f32 = mat[8] * p2x + mat[9] * p2y + mat[10] * p2z + mat[11];
+        let mut sx2: f32 = (x2c * (0.5 as f32) + (0.5 as f32)) * sf;
+        let mut sy2: f32 = ((1.0 as f32) - (y2c * (0.5 as f32) + (0.5 as f32))) * sf;
+        if q > (0.0 as f32) { sx2 = m40_nearbyint_f32(sx2 * q) / q; sy2 = m40_nearbyint_f32(sy2 * q) / q; }
+
+        let area: f32 = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+        if m40_absf(area) >= (1.0e-12 as f32) {
+            let min_sx: f32 = m40_minf(sx0, m40_minf(sx1, sx2));
+            let max_sx: f32 = m40_maxf(sx0, m40_maxf(sx1, sx2));
+            let min_sy: f32 = m40_minf(sy0, m40_minf(sy1, sy2));
+            let max_sy: f32 = m40_maxf(sy0, m40_maxf(sy1, sy2));
+
+            let bx0: i32 = m40_maxi(0, floor(min_sx as f64) as i32);
+            let bx1: i32 = m40_mini(size - 1, ceil(max_sx as f64) as i32);
+            let by0: i32 = m40_maxi(0, floor(min_sy as f64) as i32);
+            let by1: i32 = m40_mini(size - 1, ceil(max_sy as f64) as i32);
+
+            let mut y: i32 = by0;
+            while y <= by1 {
+                let mut x: i32 = bx0;
+                while x <= bx1 {
+                    let px: f32 = (x as f32) + (0.5 as f32);
+                    let py: f32 = (y as f32) + (0.5 as f32);
+                    let w0: f32 = ((sx1 - px) * (sy2 - py) - (sy1 - py) * (sx2 - px)) / area;
+                    let w1: f32 = ((sx2 - px) * (sy0 - py) - (sy2 - py) * (sx0 - px)) / area;
+                    let w2: f32 = (1.0 as f32) - w0 - w1;
+                    if w0 >= (0.0 as f32) && w1 >= (0.0 as f32) && w2 >= (0.0 as f32) {
+                        let z: f32 = w0 * sz0 + w1 * sz1 + w2 * sz2;
+                        if z >= (0.0 as f32) && z <= (1.0 as f32) {
+                            let at: i32 = y * size + x;
+                            if z < depth[at] {
+                                depth[at] = z;
+                                tri[at] = tri_idx + 1;
+                            }
+                        }
+                    }
+                    x = x + 1;
+                }
+                y = y + 1;
+            }
+        }
+        tri_idx = tri_idx + 1;
+        pos = pos + 3;
+    }
+    M40ShadowMap { size: size, depth: depth, tri: tri }
+}
+
+fn m40_poisson_taps() -> Vec<f32> {
+    let mut t: Vec<f32> = Vec::new();
+    let mut g: i32 = 0;
+    while g < 2 {
+        let n: i32 = if g == 0 { 16 } else { 25 };
+        let mut i: i32 = 0;
+        while i < n {
+            let r: f64 = sqrt(((i as f64) + 0.5) / (n as f64));
+            let a: f64 = (i as f64) * 2.399963229728653;
+            t.push((r * cos(a)) as f32);
+            t.push((r * sin(a)) as f32);
+            i = i + 1;
+        }
+        g = g + 1;
+    }
+    t
+}
+
+fn m40_lit_tap(m: &M40ShadowMap, x: f64, y: f64, d: f64) -> f64 {
+    let ix: i32 = floor(x) as i32;
+    let iy: i32 = floor(y) as i32;
+    if ix < 0 || iy < 0 || ix >= m.size || iy >= m.size { return 1.0; }
+    let z: f64 = m.depth[iy * m.size + ix] as f64;
+    if d <= z { return 1.0; }
+    0.0
+}
+
+fn m40_lookup(
+    cs: &M40CascadeSet,
+    m0: &M40ShadowMap,
+    m1: &M40ShadowMap,
+    m2: &M40ShadowMap,
+    m3: &M40ShadowMap,
+    taps: &Vec<f32>,
+    p: M40D3,
+    n: M40D3,
+    view_depth: f64,
+    filter_kind: i32
+) -> f64 {
+    let k: i32 = m40_cascade_of(cs, view_depth);
+    if k < 0 { return 1.0; }
+    let q: M40Cascade = cs.c[k];
+    let tw: f64 = 2.0 * q.radius / (cs.size as f64);
+    let range: f64 = q.z_far - q.z_near;
+    let sun_angle: f64 = 0.0261799;
+    let normal_offset: f64 = 1.0;
+    let depth_bias: f64 = 1.5;
+
+    let l: M40D3 = m40_to_light(cs, m40_addd(p, n, normal_offset * tw));
+    let u: f64 = (l.x - q.cx) / q.radius;
+    let v: f64 = (l.y - q.cy) / q.radius;
+    let d: f64 = (l.z - q.z_near) / range - depth_bias * tw / range;
+    let fx: f64 = (u * 0.5 + 0.5) * (cs.size as f64);
+    let fy: f64 = (1.0 - (v * 0.5 + 0.5)) * (cs.size as f64);
+
+    if filter_kind == 0 {
+        if k == 0 { return m40_lit_tap(m0, fx, fy, d); }
+        if k == 1 { return m40_lit_tap(m1, fx, fy, d); }
+        if k == 2 { return m40_lit_tap(m2, fx, fy, d); }
+        return m40_lit_tap(m3, fx, fy, d);
+    }
+
+    if filter_kind == 1 {
+        let mut s: f64 = 0.0;
+        let mut b: i32 = -2;
+        while b <= 2 {
+            let mut a: i32 = -2;
+            while a <= 2 {
+                let w: f64 = ((3 - m40_absi(a)) * (3 - m40_absi(b))) as f64;
+                let tx: f64 = fx + (a as f64);
+                let ty: f64 = fy + (b as f64);
+                let lv: f64 = if k == 0 {
+                    m40_lit_tap(m0, tx, ty, d)
+                } else if k == 1 {
+                    m40_lit_tap(m1, tx, ty, d)
+                } else if k == 2 {
+                    m40_lit_tap(m2, tx, ty, d)
+                } else {
+                    m40_lit_tap(m3, tx, ty, d)
+                };
+                s = s + w * lv;
+                a = a + 1;
+            }
+            b = b + 1;
+        }
+        return s / 81.0;
+    }
+
+    let tan_sun: f64 = tan(sun_angle);
+    let rs: f64 = m40_clampd(10.0 * tan_sun / tw, 1.0, 16.0);
+    let mut blocker: f64 = 0.0;
+    let mut found: i32 = 0;
+    let mut i: i32 = 0;
+    while i < 16 {
+        let ix: i32 = floor(fx + (taps[2 * i] as f64) * rs) as i32;
+        let iy: i32 = floor(fy + (taps[2 * i + 1] as f64) * rs) as i32;
+        let msize: i32 = cs.size;
+        if ix >= 0 && iy >= 0 && ix < msize && iy < msize {
+            let at: i32 = iy * msize + ix;
+            let z: f64 = if k == 0 {
+                m0.depth[at] as f64
+            } else if k == 1 {
+                m1.depth[at] as f64
+            } else if k == 2 {
+                m2.depth[at] as f64
+            } else {
+                m3.depth[at] as f64
+            };
+            if z < d {
+                blocker = blocker + z;
+                found = found + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if found == 0 { return 1.0; }
+    let penumbra: f64 = (d - blocker / (found as f64)) * range * tan_sun;
+    let rk: f64 = m40_clampd(penumbra / tw, 1.0, 16.0);
+    let mut s: f64 = 0.0;
+    i = 16;
+    while i < 41 {
+        let tx: f64 = fx + (taps[2 * i] as f64) * rk;
+        let ty: f64 = fy + (taps[2 * i + 1] as f64) * rk;
+        let lv: f64 = if k == 0 {
+            m40_lit_tap(m0, tx, ty, d)
+        } else if k == 1 {
+            m40_lit_tap(m1, tx, ty, d)
+        } else if k == 2 {
+            m40_lit_tap(m2, tx, ty, d)
+        } else {
+            m40_lit_tap(m3, tx, ty, d)
+        };
+        s = s + lv;
+        i = i + 1;
+    }
+    s / 25.0
+}
+
+fn m40_mat4_mul(a: &Vec<f32>, b: &Vec<f32>) -> Vec<f32> {
+    let mut r: Vec<f32> = Vec::new();
+    let mut i: i32 = 0;
+    while i < 4 {
+        let mut j: i32 = 0;
+        while j < 4 {
+            let mut s: f32 = 0.0 as f32;
+            let mut k: i32 = 0;
+            while k < 4 {
+                s = s + a[i * 4 + k] * b[k * 4 + j];
+                k = k + 1;
+            }
+            r.push(s);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    r
+}
+
+fn m40_mat4_mul_v4(a: &Vec<f32>, v: M40V4) -> M40V4 {
+    M40V4 {
+        x: a[0] * v.x + a[1] * v.y + a[2] * v.z + a[3] * v.w,
+        y: a[4] * v.x + a[5] * v.y + a[6] * v.z + a[7] * v.w,
+        z: a[8] * v.x + a[9] * v.y + a[10] * v.z + a[11] * v.w,
+        w: a[12] * v.x + a[13] * v.y + a[14] * v.z + a[15] * v.w,
+    }
+}
+
+fn m40_camera_vp(cam: &M40Camera) -> Vec<f32> {
+    let t: f32 = (1.0 as f32) / (tan(((cam.fovy * (0.5 as f32)) as f64)) as f32);
+    let mut proj: Vec<f32> = Vec::new();
+    let mut i: i32 = 0;
+    while i < 16 { proj.push(0.0 as f32); i = i + 1; }
+    proj[0] = t / cam.aspect;
+    proj[5] = t;
+    proj[10] = (cam.far_z + cam.near_z) / (cam.near_z - cam.far_z);
+    proj[11] = ((2.0 as f32) * cam.far_z * cam.near_z) / (cam.near_z - cam.far_z);
+    proj[14] = -1.0 as f32;
+
+    let eye: M40V3 = m40_v3(cam.ex, cam.ey, cam.ez);
+    let ctr: M40V3 = m40_v3(cam.cx, cam.cy, cam.cz);
+    let upv: M40V3 = m40_v3(cam.ux, cam.uy, cam.uz);
+    let f: M40V3 = m40_normf(m40_subf(ctr, eye));
+    let s: M40V3 = m40_normf(m40_crossf(f, upv));
+    let u: M40V3 = m40_crossf(s, f);
+    let mut view: Vec<f32> = Vec::new();
+    i = 0;
+    while i < 16 { view.push(0.0 as f32); i = i + 1; }
+    view[0] = s.x; view[1] = s.y; view[2] = s.z; view[3] = (0.0 as f32) - m40_dotf(s, eye);
+    view[4] = u.x; view[5] = u.y; view[6] = u.z; view[7] = (0.0 as f32) - m40_dotf(u, eye);
+    view[8] = (0.0 as f32) - f.x; view[9] = (0.0 as f32) - f.y; view[10] = (0.0 as f32) - f.z; view[11] = m40_dotf(f, eye);
+    view[15] = 1.0 as f32;
+
+    m40_mat4_mul(&proj, &view)
+}
+
+fn m40_add_box(sc: &mut M40Scene, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32) {
+    let base: i32 = sc.px.len() as i32;
+    sc.px.push(x0); sc.py.push(y0); sc.pz.push(z0);
+    sc.px.push(x1); sc.py.push(y0); sc.pz.push(z0);
+    sc.px.push(x1); sc.py.push(y1); sc.pz.push(z0);
+    sc.px.push(x0); sc.py.push(y1); sc.pz.push(z0);
+    sc.px.push(x0); sc.py.push(y0); sc.pz.push(z1);
+    sc.px.push(x1); sc.py.push(y0); sc.pz.push(z1);
+    sc.px.push(x1); sc.py.push(y1); sc.pz.push(z1);
+    sc.px.push(x0); sc.py.push(y1); sc.pz.push(z1);
+
+    // -Z
+    sc.idx.push(base + 0); sc.idx.push(base + 2); sc.idx.push(base + 1);
+    sc.idx.push(base + 0); sc.idx.push(base + 3); sc.idx.push(base + 2);
+    // +Z
+    sc.idx.push(base + 4); sc.idx.push(base + 5); sc.idx.push(base + 6);
+    sc.idx.push(base + 4); sc.idx.push(base + 6); sc.idx.push(base + 7);
+    // -X
+    sc.idx.push(base + 0); sc.idx.push(base + 4); sc.idx.push(base + 7);
+    sc.idx.push(base + 0); sc.idx.push(base + 7); sc.idx.push(base + 3);
+    // +X
+    sc.idx.push(base + 1); sc.idx.push(base + 2); sc.idx.push(base + 6);
+    sc.idx.push(base + 1); sc.idx.push(base + 6); sc.idx.push(base + 5);
+    // -Y
+    sc.idx.push(base + 0); sc.idx.push(base + 1); sc.idx.push(base + 5);
+    sc.idx.push(base + 0); sc.idx.push(base + 5); sc.idx.push(base + 4);
+    // +Y
+    sc.idx.push(base + 3); sc.idx.push(base + 7); sc.idx.push(base + 6);
+    sc.idx.push(base + 3); sc.idx.push(base + 6); sc.idx.push(base + 2);
+}
+
+fn m40_make_scene() -> (M40Camera, M40Scene) {
+    let cam: M40Camera = M40Camera {
+        ex: 4.2 as f32, ey: 3.8 as f32, ez: 6.4 as f32,
+        cx: 0.2 as f32, cy: 0.7 as f32, cz: -0.5 as f32,
+        ux: 0.0 as f32, uy: 1.0 as f32, uz: 0.0 as f32,
+        fovy: 0.85 as f32, aspect: 1.3333333 as f32, near_z: 0.25 as f32, far_z: 60.0 as f32,
+    };
+    let mut sc: M40Scene = M40Scene {
+        px: Vec::new(), py: Vec::new(), pz: Vec::new(), idx: Vec::new(),
+    };
+    // Ground plane
+    sc.px.push(-14.0 as f32); sc.py.push(0.0 as f32); sc.pz.push(-14.0 as f32);
+    sc.px.push( 14.0 as f32); sc.py.push(0.0 as f32); sc.pz.push(-14.0 as f32);
+    sc.px.push( 14.0 as f32); sc.py.push(0.0 as f32); sc.pz.push( 14.0 as f32);
+    sc.px.push(-14.0 as f32); sc.py.push(0.0 as f32); sc.pz.push( 14.0 as f32);
+    sc.idx.push(0); sc.idx.push(2); sc.idx.push(1);
+    sc.idx.push(0); sc.idx.push(3); sc.idx.push(2);
+
+    m40_add_box(&mut sc, -0.8 as f32, 0.0 as f32, -0.6 as f32, 0.8 as f32, 3.4 as f32, 0.9 as f32);
+    m40_add_box(&mut sc, -2.2 as f32, 2.6 as f32, -1.6 as f32, 2.4 as f32, 3.3 as f32, 0.2 as f32);
+    m40_add_box(&mut sc,  3.2 as f32, 0.0 as f32, -5.0 as f32, 4.8 as f32, 4.2 as f32, -3.5 as f32);
+    m40_add_box(&mut sc, -4.5 as f32, 0.0 as f32, -13.0 as f32, -1.5 as f32, 5.5 as f32, -10.5 as f32);
+    (cam, sc)
+}
+
+fn m40_hash_cascades(cs: &M40CascadeSet) -> u64 {
+    let mut h: u64 = m40_fnv_start();
+    h = m40_fnv_f64_as_f32(h, cs.lx); h = m40_fnv_f64_as_f32(h, cs.ly); h = m40_fnv_f64_as_f32(h, cs.lz);
+    h = m40_fnv_f64_as_f32(h, cs.rx); h = m40_fnv_f64_as_f32(h, cs.ry); h = m40_fnv_f64_as_f32(h, cs.rz);
+    h = m40_fnv_f64_as_f32(h, cs.ux); h = m40_fnv_f64_as_f32(h, cs.uy); h = m40_fnv_f64_as_f32(h, cs.uz);
+    let mut k: i32 = 0;
+    while k < 4 {
+        let q: M40Cascade = cs.c[k];
+        h = m40_fnv_f64_as_f32(h, q.cx); h = m40_fnv_f64_as_f32(h, q.cy); h = m40_fnv_f64_as_f32(h, q.cz);
+        h = m40_fnv_f64_as_f32(h, q.radius);
+        h = m40_fnv_f64_as_f32(h, q.z_near);
+        h = m40_fnv_f64_as_f32(h, q.z_far);
+        h = m40_fnv_f64_as_f32(h, q.split);
+        h = m40_fnv_f64_as_f32(h, q.fit_range);
+        let mat: Vec<f32> = m40_cascade_matrix(cs, k);
+        let mut i: i32 = 0;
+        while i < 16 {
+            h = m40_fnv_f32(h, mat[i]);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    h
+}
+
+fn m40_contact_shadows_hash(cam: &M40Camera, light_dir: M40D3) -> u64 {
+    let cw: i32 = 32;
+    let ch: i32 = 24;
+    let eye: M40V3 = m40_v3(cam.ex, cam.ey, cam.ez);
+    let ctr: M40V3 = m40_v3(cam.cx, cam.cy, cam.cz);
+    let upv: M40V3 = m40_v3(cam.ux, cam.uy, cam.uz);
+    let f: M40V3 = m40_normf(m40_subf(ctr, eye));
+    let s: M40V3 = m40_normf(m40_crossf(f, upv));
+    let u: M40V3 = m40_crossf(s, f);
+    let ty: f32 = tan(((0.5 as f32) * cam.fovy) as f64) as f32;
+    let tx: f32 = ty * cam.aspect;
+
+    let mut dist: Vec<f32> = Vec::new();
+    let mut dist_valid: Vec<i32> = Vec::new();
+    let mut posx: Vec<f32> = Vec::new();
+    let mut posy: Vec<f32> = Vec::new();
+    let mut posz: Vec<f32> = Vec::new();
+
+    let mut y: i32 = 0;
+    while y < ch {
+        let mut x: i32 = 0;
+        while x < cw {
+            let ndc_x: f32 = (((x as f32) + (0.5 as f32)) / (cw as f32)) * (2.0 as f32) - (1.0 as f32);
+            let ndc_y: f32 = (1.0 as f32) - (((y as f32) + (0.5 as f32)) / (ch as f32)) * (2.0 as f32);
+            let rd: M40V3 = m40_normf(m40_addf(m40_addf(f, m40_mulf(s, ndc_x * tx)), m40_mulf(u, ndc_y * ty)));
+            let mut has_hit: i32 = 0;
+            let mut best_t: f32 = 1.0e30 as f32;
+
+            if rd.y < (-1.0e-5 as f32) {
+                let tg: f32 = ((0.0 as f32) - eye.y) / rd.y;
+                if tg > (0.25 as f32) && tg < (40.0 as f32) {
+                    best_t = tg;
+                    has_hit = 1;
+                }
+            }
+
+            let mut tmin: f32 = 0.25 as f32;
+            let mut tmax: f32 = if has_hit != 0 { best_t } else { 1.0e30 as f32 };
+            let mut hit: i32 = 1;
+
+            let mut axis: i32 = 0;
+            while axis < 3 && hit != 0 {
+                let ro_a: f32 = if axis == 0 { eye.x } else if axis == 1 { eye.y } else { eye.z };
+                let rd_a: f32 = if axis == 0 { rd.x } else if axis == 1 { rd.y } else { rd.z };
+                let bmin_a: f32 = if axis == 0 { -0.8 as f32 } else if axis == 1 { 0.0 as f32 } else { -0.6 as f32 };
+                let bmax_a: f32 = if axis == 0 { 0.8 as f32 } else if axis == 1 { 3.4 as f32 } else { 0.9 as f32 };
+                if m40_absf(rd_a) < (1.0e-8 as f32) {
+                    if ro_a < bmin_a || ro_a > bmax_a { hit = 0; }
+                } else {
+                    let mut t0: f32 = (bmin_a - ro_a) / rd_a;
+                    let mut t1: f32 = (bmax_a - ro_a) / rd_a;
+                    if t0 > t1 { let tmp: f32 = t0; t0 = t1; t1 = tmp; }
+                    if t0 > tmin { tmin = t0; }
+                    if t1 < tmax { tmax = t1; }
+                    if tmin > tmax { hit = 0; }
+                }
+                axis = axis + 1;
+            }
+            if hit != 0 && (has_hit == 0 || tmin < best_t) {
+                best_t = tmin;
+                has_hit = 1;
+            }
+
+            if has_hit != 0 {
+                let wp: M40V3 = m40_addf(eye, m40_mulf(rd, best_t));
+                let vdepth: f32 = m40_dotf(m40_subf(wp, eye), f);
+                dist.push(vdepth);
+                dist_valid.push(1);
+                posx.push(wp.x);
+                posy.push(wp.y);
+                posz.push(wp.z);
+            } else {
+                dist.push(0.0 as f32);
+                dist_valid.push(0);
+                posx.push(0.0 as f32);
+                posy.push(0.0 as f32);
+                posz.push(0.0 as f32);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+
+    let vp: Vec<f32> = m40_camera_vp(cam);
+    let ll: f64 = sqrt(light_dir.x * light_dir.x + light_dir.y * light_dir.y + light_dir.z * light_dir.z);
+    let tlx: f64 = (0.0 - light_dir.x) / ll;
+    let tly: f64 = (0.0 - light_dir.y) / ll;
+    let tlz: f64 = (0.0 - light_dir.z) / ll;
+    let steps: i32 = 16;
+    let length: f64 = 0.5;
+    let thickness: f32 = 0.1 as f32;
+
+    let mut h_contact: u64 = m40_fnv_start();
+    y = 0;
+    while y < ch {
+        let mut x: i32 = 0;
+        while x < cw {
+            let idx: i32 = y * cw + x;
+            let mut vis: f32 = 1.0 as f32;
+            if dist_valid[idx] != 0 {
+                let px: f64 = posx[idx] as f64;
+                let py: f64 = posy[idx] as f64;
+                let pz: f64 = posz[idx] as f64;
+                let mut i: i32 = 1;
+                let mut stop: i32 = 0;
+                while i <= steps && vis > (0.0 as f32) && stop == 0 {
+                    let t: f64 = length * (i as f64) / (steps as f64);
+                    let c: M40V4 = m40_mat4_mul_v4(&vp, M40V4 {
+                        x: (px + tlx * t) as f32,
+                        y: (py + tly * t) as f32,
+                        z: (pz + tlz * t) as f32,
+                        w: 1.0 as f32,
+                    });
+                    if c.w <= (1.0e-6 as f32) {
+                        stop = 1;
+                    } else {
+                        let sx: i32 = floor(((c.x / c.w * (0.5 as f32) + (0.5 as f32)) * (cw as f32)) as f64) as i32;
+                        let sy: i32 = floor((((1.0 as f32) - (c.y / c.w * (0.5 as f32) + (0.5 as f32))) * (ch as f32)) as f64) as i32;
+                        if sx < 0 || sy < 0 || sx >= cw || sy >= ch {
+                            stop = 1;
+                        } else {
+                            let sidx: i32 = sy * cw + sx;
+                            if dist_valid[sidx] != 0 {
+                                let d: f32 = dist[sidx];
+                                if c.w > d + (1.0e-3 as f32) && (c.w - d) < thickness {
+                                    vis = 0.0 as f32;
+                                }
+                            }
+                        }
+                    }
+                    i = i + 1;
+                }
+            }
+            h_contact = m40_fnv_f32(h_contact, vis);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    h_contact
+}
+
+pub fn run_shadows_parity() -> (u64, u64, u64, u64, u64, u64) {
+    let (cam, sc) = m40_make_scene();
+    let light_dir: M40D3 = m40_d3(0.55, -0.45, 0.35);
+
+    let mut cs: M40CascadeSet = m40_fit_cascades(&cam, light_dir, 36.0, 64, 1);
+    m40_enclose(&mut cs, &sc);
+    let h_fit: u64 = m40_hash_cascades(&cs);
+
+    let mut cs_ctrl: M40CascadeSet = m40_fit_cascades(&cam, light_dir, 36.0, 64, 0);
+    m40_enclose(&mut cs_ctrl, &sc);
+    let h_ctrl: u64 = m40_hash_cascades(&cs_ctrl);
+
+    let m0: M40ShadowMap = m40_rasterize_cascade(&sc, &cs, 0, 8);
+    let m1: M40ShadowMap = m40_rasterize_cascade(&sc, &cs, 1, 8);
+    let m2: M40ShadowMap = m40_rasterize_cascade(&sc, &cs, 2, 8);
+    let m3: M40ShadowMap = m40_rasterize_cascade(&sc, &cs, 3, 8);
+
+    let mut h_raster: u64 = m40_fnv_start();
+    let total: usize = m0.depth.len();
+    let mut k: i32 = 0;
+    while k < 4 {
+        let mut i: usize = 0;
+        while i < total {
+            if k == 0 {
+                h_raster = m40_fnv_f32(h_raster, m0.depth[i]);
+                h_raster = m40_fnv_u32(h_raster, m0.tri[i]);
+            } else if k == 1 {
+                h_raster = m40_fnv_f32(h_raster, m1.depth[i]);
+                h_raster = m40_fnv_u32(h_raster, m1.tri[i]);
+            } else if k == 2 {
+                h_raster = m40_fnv_f32(h_raster, m2.depth[i]);
+                h_raster = m40_fnv_u32(h_raster, m2.tri[i]);
+            } else {
+                h_raster = m40_fnv_f32(h_raster, m3.depth[i]);
+                h_raster = m40_fnv_u32(h_raster, m3.tri[i]);
+            }
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+
+    let taps: Vec<f32> = m40_poisson_taps();
+    let mut h_lookup: u64 = m40_fnv_start();
+    let n_taps: usize = taps.len();
+    let mut ti: usize = 0;
+    while ti < n_taps {
+        h_lookup = m40_fnv_f32(h_lookup, taps[ti]);
+        ti = ti + 1;
+    }
+
+    let fw: M40V3 = m40_normf(m40_subf(m40_v3(cam.cx, cam.cy, cam.cz), m40_v3(cam.ex, cam.ey, cam.ez)));
+    let mut gy: i32 = 0;
+    while gy < 16 {
+        let mut gx: i32 = 0;
+        while gx < 16 {
+            let wx: f64 = -6.0 + 0.8 * (gx as f64);
+            let wz: f64 = -10.0 + 0.85 * (gy as f64);
+            let p: M40D3 = m40_d3(wx, 0.0, wz);
+            let n: M40D3 = m40_d3(0.0, 1.0, 0.0);
+            let mut vd: f64 = (p.x - (cam.ex as f64)) * (fw.x as f64)
+                + (p.y - (cam.ey as f64)) * (fw.y as f64)
+                + (p.z - (cam.ez as f64)) * (fw.z as f64);
+            if vd < 0.3 { vd = 0.3; }
+            let v_hard: f64 = m40_lookup(&cs, &m0, &m1, &m2, &m3, &taps, p, n, vd, 0);
+            let v_pcf: f64 = m40_lookup(&cs, &m0, &m1, &m2, &m3, &taps, p, n, vd, 1);
+            let v_pcss: f64 = m40_lookup(&cs, &m0, &m1, &m2, &m3, &taps, p, n, vd, 2);
+            h_lookup = m40_fnv_f64_as_f32(h_lookup, v_hard);
+            h_lookup = m40_fnv_f64_as_f32(h_lookup, v_pcf);
+            h_lookup = m40_fnv_f64_as_f32(h_lookup, v_pcss);
+            gx = gx + 1;
+        }
+        gy = gy + 1;
+    }
+    let v_far: f64 = m40_lookup(&cs, &m0, &m1, &m2, &m3, &taps, m40_d3(0.0, 0.0, -50.0), m40_d3(0.0, 1.0, 0.0), 50.0, 2);
+    h_lookup = m40_fnv_f64_as_f32(h_lookup, v_far);
+
+    let h_contact: u64 = m40_contact_shadows_hash(&cam, light_dir);
+
+    let mut h_all: u64 = m40_fnv_start();
+    h_all = m40_fnv_u64(h_all, h_fit);
+    h_all = m40_fnv_u64(h_all, h_raster);
+    h_all = m40_fnv_u64(h_all, h_lookup);
+    h_all = m40_fnv_u64(h_all, h_contact);
+
+    (h_fit, h_raster, h_lookup, h_contact, h_all, h_ctrl)
+}

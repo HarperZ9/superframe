@@ -15,7 +15,7 @@ native/bld/target/release/main
 ```
 
 The runner prints one line a module, `same` or `DIFF`, then control lines, cross-engine parity
-invariants, and a count. CI fails unless the count reads `39 of 39` today, and the number grows
+invariants, and a count. CI fails unless the count reads `40 of 40` today, and the number grows
 with each module.
 
 ## Moved so far
@@ -61,6 +61,7 @@ with each module.
 | Photochemical developer adjacency PDE: coupled two-species developer exhaustion and bromide inhibition reaction-diffusion, Eberhard/Mackie edge halos | `src/renderer/style_adjacency.cpp`, `raw/renderer/style_adjacency.hpp` | `art_adjacency.bld` | Live C++23 oracle (eberhard + mackie + exhausted + coarse grid + un-exhausted control), `0x0ec9f05a5d1593ee` |
 | Thin-film iridescence stack: Belcour-Barla 8-harmonic conductor + complex s/p polarized dielectric (4001-entry CIE table), 401-nm Airy spectral + exact evanescent TIR | `src/renderer/pbr_iridescence.cpp`, `src/renderer/pbr_lobes.cpp` | `art_iridescence.bld` | Live C++23 oracle (unpol + pol + spectral + exact + 2-harmonic control), `0x8f2237c505d64908` |
 | Combat impact presentation: dual-component Hermite keyed + 100 Hz symplectic Euler ShakeCam (3 px telegraph / 6 px caps) and 4x4 MSAA RGB8 primitives | `src/renderer/impact.cpp`, `raw/renderer/impact.hpp` | `art_impact.bld` | Live C++23 oracle (shakecam + ribbons/hitmarkers + smears + bursts + tell_cap control), `0x44af93a563af88da` |
+| Cascaded shadow maps and contact shadows: Duff 2017 light basis, 4-cascade PSSM texel-snapped fit + scene enclosure, 8-bit subpixel CPU triangle shadow rasterizer, Vogel-disc Hard/PCF/PCSS filtering, and screen-space contact shadows | `src/renderer/shadows.cpp`, `src/renderer/shadow_raster.cpp`, `raw/renderer/shadows.hpp` | `art_shadows.bld` | Live C++23 oracle (cascades + raster + Hard/PCF/PCSS lookup + contact shadows + unstable-fit control), `0xe4e3f2a0c68a8b95` |
 
 `wave25f_parity.bld` also links Superframe's 100 Hz latency-faithful simulation mode and Deja-VAE
 10-step Moore-Penrose null-space back-projection invariants directly to compiled BuildLang f64
