@@ -171,14 +171,15 @@ def test_live_buildlang_native_binary_matches_cpp_and_python_zero_divergence() -
         "0x0ec9f05a5d1593ee",
         "0x8f2237c505d64908",
         "0x44af93a563af88da",
+        "0xe4e3f2a0c68a8b95",
     ):
         assert expected_pin in main_src
     out = _run_native_bld_binary()
     if out is None:
         return
 
-    assert "modules identical to the C++: 39 of 39" in out
-    assert "planted controls rejected: 39 of 39" in out
+    assert "modules identical to the C++: 40 of 40" in out
+    assert "planted controls rejected: 40 of 40" in out
     assert "art metrics identities verified: 1 of 1" in out
     assert "parity invariants verified: 2 of 2" in out
 

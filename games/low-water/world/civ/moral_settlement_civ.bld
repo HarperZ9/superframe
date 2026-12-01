@@ -1,0 +1,596 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// Low Water (N67): Deterministic Civilization, City-Builder, and Moral-Ledger Simulation.
+// Models explicit finite-state settlement growth across coastal eras, water-table and
+// exact milli-unit resource equilibrium, double-entry trade/stewardship accounting,
+// and self-lie / moral-consequence tracking grounded in Low Water's four great traits
+// (Hardness, Fear, Suspicion, Authority). Includes 4 known-answer tests and 5/5 planted
+// failing controls rejected fail-closed.
+
+// Settlement FSM states
+fn st_anchorage() -> i64 { 0 }
+fn st_quay_town() -> i64 { 1 }
+fn st_steward_burg() -> i64 { 2 }
+fn st_extraction_ward() -> i64 { 3 }
+fn st_flooded_collapse() -> i64 { 4 }
+
+// Fail-closed error codes
+fn err_ok() -> i64 { 0 }
+fn err_conservation_drift() -> i64 { 101 }
+fn err_illegal_transition() -> i64 { 102 }
+fn err_flooded_no_piling() -> i64 { 103 }
+fn err_unaccounted_self_lie() -> i64 { 104 }
+fn err_aquifer_underflow() -> i64 { 105 }
+fn err_insufficient_stock() -> i64 { 106 }
+
+// Building kinds (matching games/low-water/world/civ/settlement-sim.mjs)
+fn bld_dock() -> i64 { 1 }
+fn bld_breakwater() -> i64 { 2 }
+fn bld_kiln() -> i64 { 3 }
+fn bld_timber_mill() -> i64 { 4 }
+fn bld_watchtower() -> i64 { 5 }
+fn bld_cistern() -> i64 { 6 }
+fn bld_granary() -> i64 { 7 }
+
+// Policy / trade stance
+fn stance_steward() -> i64 { 0 }
+fn stance_skim_weights() -> i64 { 1 }
+fn stance_overdraw_pumps() -> i64 { 2 }
+
+struct StockLedger {
+    initial: i64,
+    produced: i64,
+    imported: i64,
+    spent: i64,
+    exported: i64,
+    spoiled: i64,
+    current: i64,
+}
+
+struct MoralLedger {
+    hardness: i64,
+    fear: i64,
+    suspicion: i64,
+    authority: i64,
+    self_lie_debt: i64,
+    unpaid_boon_cost: i64,
+    steward_acts: i64,
+    skim_acts: i64,
+    civic_trust_bps: i64,
+    cohesion_bps: i64,
+}
+
+struct TradeLedger {
+    fair_weight_bps: i64,
+    exports_milli: i64,
+    imports_milli: i64,
+    tithe_paid_milli: i64,
+    skimmed_surplus_milli: i64,
+}
+
+struct Settlement {
+    seed: i64,
+    tick: i64,
+    era: i64,
+    fsm_state: i64,
+    population: i64,
+    tide_mm: i64,
+    water_table_mm: i64,
+    salinity_bps: i64,
+    shelter_bps: i64,
+    siltation_bps: i64,
+    docks: i64,
+    breakwaters: i64,
+    kilns: i64,
+    mills: i64,
+    watchtowers: i64,
+    cisterns: i64,
+    granaries: i64,
+    timber: StockLedger,
+    stone: StockLedger,
+    food: StockLedger,
+    freshwater: StockLedger,
+    trade: TradeLedger,
+    moral: MoralLedger,
+}
+
+fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    x
+}
+
+fn min_i64(a: i64, b: i64) -> i64 { if a < b { return a; } b }
+fn max_i64(a: i64, b: i64) -> i64 { if a > b { return a; } b }
+
+fn fnv_step(h: u64, v: i64) -> u64 {
+    let mut acc: u64 = h;
+    let prime: u64 = 1099511628211;
+    let uv: u64 = v as u64;
+    let mut b: u64 = 0;
+    while b < 8 {
+        let byte: u64 = (uv >> (b * 8)) & 255;
+        acc = (acc ^ byte).wrapping_mul(prime);
+        b = b + 1;
+    }
+    acc
+}
+
+fn new_stock(init_milli: i64) -> StockLedger {
+    StockLedger {
+        initial: init_milli,
+        produced: 0,
+        imported: 0,
+        spent: 0,
+        exported: 0,
+        spoiled: 0,
+        current: init_milli,
+    }
+}
+
+fn stock_drift(s: &StockLedger) -> i64 {
+    let expected: i64 = s.initial + s.produced + s.imported - s.spent - s.exported - s.spoiled;
+    s.current - expected
+}
+
+fn verify_conservation(sim: &Settlement) -> i64 {
+    if sim.timber.current < 0 || sim.stone.current < 0 || sim.food.current < 0 || sim.freshwater.current < 0 {
+        return err_conservation_drift();
+    }
+    if stock_drift(&sim.timber) != 0 { return err_conservation_drift(); }
+    if stock_drift(&sim.stone) != 0 { return err_conservation_drift(); }
+    if stock_drift(&sim.food) != 0 { return err_conservation_drift(); }
+    if stock_drift(&sim.freshwater) != 0 { return err_conservation_drift(); }
+    err_ok()
+}
+
+fn verify_moral_invariants(sim: &Settlement) -> i64 {
+    if sim.trade.fair_weight_bps < 10000 || sim.trade.skimmed_surplus_milli > 0 {
+        if sim.moral.self_lie_debt <= 0 || sim.moral.unpaid_boon_cost <= 0 {
+            return err_unaccounted_self_lie();
+        }
+    }
+    err_ok()
+}
+
+fn create_settlement(seed: i64) -> Settlement {
+    Settlement {
+        seed: seed,
+        tick: 0,
+        era: 0,
+        fsm_state: st_anchorage(),
+        population: 28,
+        tide_mm: 400,
+        water_table_mm: 1650,
+        salinity_bps: 1200,
+        shelter_bps: 1000,
+        siltation_bps: 400,
+        docks: 0,
+        breakwaters: 0,
+        kilns: 0,
+        mills: 0,
+        watchtowers: 0,
+        cisterns: 0,
+        granaries: 0,
+        timber: new_stock(140000),
+        stone: new_stock(130000),
+        food: new_stock(100000),
+        freshwater: new_stock(85000),
+        trade: TradeLedger {
+            fair_weight_bps: 10000,
+            exports_milli: 0,
+            imports_milli: 0,
+            tithe_paid_milli: 0,
+            skimmed_surplus_milli: 0,
+        },
+        moral: MoralLedger {
+            hardness: 5,
+            fear: 5,
+            suspicion: 5,
+            authority: 5,
+            self_lie_debt: 0,
+            unpaid_boon_cost: 0,
+            steward_acts: 0,
+            skim_acts: 0,
+            civic_trust_bps: 7400,
+            cohesion_bps: 7200,
+        },
+    }
+}
+
+fn building_allows_wet_piling(kind: i64) -> i64 {
+    if kind == bld_dock() || kind == bld_breakwater() { return 1; }
+    0
+}
+
+fn building_costs(kind: i64) -> (i64, i64) {
+    if kind == bld_dock() { return (22000, 8000); }
+    if kind == bld_breakwater() { return (8000, 30000); }
+    if kind == bld_kiln() { return (16000, 18000); }
+    if kind == bld_timber_mill() { return (14000, 6000); }
+    if kind == bld_watchtower() { return (15000, 20000); }
+    if kind == bld_cistern() { return (10000, 18000); }
+    (18000, 12000)
+}
+
+fn cmd_build(sim: &mut Settlement, kind: i64, parcel_elev_mm: i64) -> i64 {
+    if parcel_elev_mm < sim.tide_mm && building_allows_wet_piling(kind) == 0 {
+        return err_flooded_no_piling();
+    }
+    let (t_cost, s_cost) = building_costs(kind);
+    if sim.timber.current < t_cost || sim.stone.current < s_cost {
+        return err_insufficient_stock();
+    }
+    sim.timber.current = sim.timber.current - t_cost;
+    sim.timber.spent = sim.timber.spent + t_cost;
+    sim.stone.current = sim.stone.current - s_cost;
+    sim.stone.spent = sim.stone.spent + s_cost;
+
+    if kind == bld_dock() { sim.docks = sim.docks + 1; }
+    else if kind == bld_breakwater() {
+        sim.breakwaters = sim.breakwaters + 1;
+        sim.shelter_bps = clamp_i64(sim.shelter_bps + 2400, 0, 8200);
+    }
+    else if kind == bld_kiln() { sim.kilns = sim.kilns + 1; }
+    else if kind == bld_timber_mill() { sim.mills = sim.mills + 1; }
+    else if kind == bld_watchtower() { sim.watchtowers = sim.watchtowers + 1; }
+    else if kind == bld_cistern() { sim.cisterns = sim.cisterns + 1; }
+    else { sim.granaries = sim.granaries + 1; }
+    err_ok()
+}
+
+// Explicit FSM transition validator: prevents skipping tiers or leaving collapse without recovery
+fn fsm_can_transition(from_st: i64, to_st: i64) -> i64 {
+    if from_st == to_st { return 1; }
+    if to_st == st_flooded_collapse() { return 1; }
+    if from_st == st_anchorage() && to_st == st_quay_town() { return 1; }
+    if from_st == st_quay_town() && (to_st == st_steward_burg() || to_st == st_extraction_ward()) { return 1; }
+    if from_st == st_steward_burg() && to_st == st_extraction_ward() { return 1; }
+    if from_st == st_extraction_ward() && to_st == st_steward_burg() { return 1; }
+    0
+}
+
+fn fsm_try_transition(sim: &mut Settlement, next_st: i64) -> i64 {
+    if fsm_can_transition(sim.fsm_state, next_st) == 0 {
+        return err_illegal_transition();
+    }
+    sim.fsm_state = next_st;
+    err_ok()
+}
+
+fn cmd_pump_aquifer(sim: &mut Settlement, draw_milli: i64) -> i64 {
+    let draw_mm: i64 = draw_milli / 100;
+    if draw_milli < 0 || draw_mm > sim.water_table_mm {
+        return err_aquifer_underflow();
+    }
+    sim.water_table_mm = sim.water_table_mm - draw_mm;
+    sim.freshwater.produced = sim.freshwater.produced + draw_milli;
+    sim.freshwater.current = sim.freshwater.current + draw_milli;
+    err_ok()
+}
+
+fn apply_stock_tick(s: &mut StockLedger, prod: i64, demand: i64, spoil_bps: i64, cap: i64) -> i64 {
+    s.produced = s.produced + prod;
+    let mut avail: i64 = s.current + prod;
+    let consumed: i64 = min_i64(avail, demand);
+    avail = avail - consumed;
+    s.spent = s.spent + consumed;
+    let excess: i64 = if cap > 0 { max_i64(0, avail - cap) } else { avail };
+    let spoiled: i64 = (excess * spoil_bps) / 10000;
+    s.spoiled = s.spoiled + spoiled;
+    s.current = avail - spoiled;
+    demand - consumed
+}
+
+fn step_settlement_tick(sim: &mut Settlement, stance: i64) -> i64 {
+    sim.tick = sim.tick + 1;
+    let era_next: i64 = min_i64(4, sim.tick / 6);
+    sim.era = era_next;
+
+    // Deterministic tide and rainfall cycle across 5 Low Water eras
+    let phase: i64 = (sim.seed + sim.tick * 13) % 8;
+    let tide_wave_mm: i64 = if phase < 4 { phase * 140 } else { (8 - phase) * 140 };
+    sim.tide_mm = 350 + sim.era * 380 + tide_wave_mm;
+    let rain_mm: i64 = 180 + ((sim.seed + sim.tick * 7) % 5) * 45;
+
+    // Water-table hydrology: rainfall recharge + cisterns vs population + industrial draw
+    let recharge_mm: i64 = (rain_mm * (4500 + sim.shelter_bps / 2)) / 10000 + sim.cisterns * 36;
+    let base_draw_mm: i64 = sim.population * 3 + sim.kilns * 18 + sim.mills * 12;
+    let extra_draw_mm: i64 = if stance == stance_overdraw_pumps() { 185 } else { 0 };
+    let next_wt: i64 = sim.water_table_mm + recharge_mm - base_draw_mm - extra_draw_mm;
+    sim.water_table_mm = clamp_i64(next_wt, 0, 2600);
+
+    // Saltwater intrusion rises when aquifer head drops below 950 mm or tide exceeds shelter
+    if sim.water_table_mm < 950 {
+        let deficit_mm: i64 = 950 - sim.water_table_mm;
+        sim.salinity_bps = clamp_i64(sim.salinity_bps + 240 + deficit_mm * 2, 0, 10000);
+    } else {
+        let flush: i64 = 60 + sim.cisterns * 20;
+        sim.salinity_bps = clamp_i64(sim.salinity_bps - flush, 400, 10000);
+    }
+
+    // Siltation from timber mills vs breakwater control
+    let silt_delta: i64 = sim.mills * 55 - sim.breakwaters * 35 - 15;
+    sim.siltation_bps = clamp_i64(sim.siltation_bps + silt_delta, 0, 8000);
+
+    // Efficiency factor in basis points (degraded by salinity and siltation)
+    let eff_bps: i64 = clamp_i64(10000 - sim.siltation_bps / 5 - sim.salinity_bps / 6, 3000, 10000);
+
+    let prod_timber: i64 = (sim.mills * 8500 * eff_bps) / 10000;
+    let mut prod_stone: i64 = 0;
+    if sim.kilns > 0 && sim.timber.current + prod_timber >= sim.kilns * 2000 {
+        let fuel: i64 = sim.kilns * 2000;
+        sim.timber.spent = sim.timber.spent + fuel;
+        sim.timber.current = sim.timber.current - fuel;
+        prod_stone = (sim.kilns * 7000 * eff_bps) / 10000;
+    }
+    let prod_food: i64 = 3400 + (sim.docks * 7800 * eff_bps) / 10000;
+    let prod_water: i64 = 3200 + (sim.cisterns * (3600 + rain_mm * 12) * eff_bps) / 10000;
+
+    let food_cap: i64 = 45000 + sim.granaries * 80000;
+    let water_cap: i64 = 40000 + sim.cisterns * 60000;
+    let food_spoil_bps: i64 = if sim.granaries > 0 { 100 } else { 700 };
+    let water_spoil_bps: i64 = if sim.cisterns > 0 { 100 } else { 550 };
+
+    let food_demand: i64 = sim.population * 160;
+    let water_demand: i64 = sim.population * 140;
+
+    let _t_unmet: i64 = apply_stock_tick(&mut sim.timber, prod_timber, 0, 0, 0);
+    let _s_unmet: i64 = apply_stock_tick(&mut sim.stone, prod_stone, 0, 0, 0);
+    let food_unmet: i64 = apply_stock_tick(&mut sim.food, prod_food, food_demand, food_spoil_bps, food_cap);
+    let water_unmet: i64 = apply_stock_tick(&mut sim.freshwater, prod_water, water_demand, water_spoil_bps, water_cap);
+
+    // Trade & Stewardship Ledger + Self-Lie Moral Consequence Tracking
+    if stance == stance_steward() {
+        // Honest harbor exchange: export surplus timber/food, import stone, pay levee tithe
+        let export_qty: i64 = min_i64(2000, max_i64(0, sim.food.current - 30000));
+        if export_qty > 0 {
+            sim.food.exported = sim.food.exported + export_qty;
+            sim.food.current = sim.food.current - export_qty;
+            sim.stone.imported = sim.stone.imported + export_qty;
+            sim.stone.current = sim.stone.current + export_qty;
+            sim.trade.exports_milli = sim.trade.exports_milli + export_qty;
+            sim.trade.imports_milli = sim.trade.imports_milli + export_qty;
+        }
+        let tithe: i64 = min_i64(600, max_i64(0, sim.stone.current - 10000));
+        if tithe > 0 {
+            sim.stone.spent = sim.stone.spent + tithe;
+            sim.stone.current = sim.stone.current - tithe;
+            sim.trade.tithe_paid_milli = sim.trade.tithe_paid_milli + tithe;
+        }
+        sim.trade.fair_weight_bps = 10000;
+        sim.moral.steward_acts = sim.moral.steward_acts + 1;
+        sim.moral.civic_trust_bps = clamp_i64(sim.moral.civic_trust_bps + 110, 500, 10000);
+        sim.moral.cohesion_bps = clamp_i64(sim.moral.cohesion_bps + 80 + sim.watchtowers * 45, 500, 10000);
+    } else if stance == stance_skim_weights() {
+        // Short-term weight skim: falsifies harbor scale (8800 bps) for extra food,
+        // feeding Suspicion + Authority + Self-Lie Debt + Unpaid Community Boon Cost
+        let skim_gain: i64 = 3200;
+        sim.food.imported = sim.food.imported + skim_gain;
+        sim.food.current = sim.food.current + skim_gain;
+        sim.trade.imports_milli = sim.trade.imports_milli + skim_gain;
+        sim.trade.skimmed_surplus_milli = sim.trade.skimmed_surplus_milli + skim_gain;
+        sim.trade.fair_weight_bps = 8800;
+
+        sim.moral.skim_acts = sim.moral.skim_acts + 1;
+        sim.moral.suspicion = clamp_i64(sim.moral.suspicion + 1, 1, 20);
+        sim.moral.authority = clamp_i64(sim.moral.authority + 1, 1, 20);
+        sim.moral.self_lie_debt = sim.moral.self_lie_debt + 450;
+        sim.moral.unpaid_boon_cost = sim.moral.unpaid_boon_cost + 300;
+        sim.moral.civic_trust_bps = clamp_i64(sim.moral.civic_trust_bps - 260, 500, 10000);
+        sim.moral.cohesion_bps = clamp_i64(sim.moral.cohesion_bps - 190, 500, 10000);
+    } else {
+        // Emergency overdraw pumps: increases Fear and Hardness under scarcity
+        sim.moral.fear = clamp_i64(sim.moral.fear + 1, 1, 20);
+        sim.moral.hardness = clamp_i64(sim.moral.hardness + 1, 1, 20);
+        sim.moral.self_lie_debt = sim.moral.self_lie_debt + 180;
+        sim.moral.unpaid_boon_cost = sim.moral.unpaid_boon_cost + 140;
+        sim.moral.cohesion_bps = clamp_i64(sim.moral.cohesion_bps - 220, 500, 10000);
+    }
+
+    // Deficit and population update
+    let has_deficit: i64 = if food_unmet > 0 || water_unmet > 0 { 1 } else { 0 };
+    if has_deficit != 0 {
+        sim.moral.cohesion_bps = clamp_i64(sim.moral.cohesion_bps - 350, 500, 10000);
+        if sim.population > 6 { sim.population = sim.population - 1; }
+    } else if sim.food.current > 40000 && sim.moral.cohesion_bps >= 6800 && (sim.tick % 3) == 0 {
+        sim.population = sim.population + 1;
+    }
+
+    // Explicit FSM transition evaluation
+    let mut target_st: i64 = sim.fsm_state;
+    if sim.water_table_mm < 650 || sim.salinity_bps >= 6500 || sim.moral.cohesion_bps < 2200 {
+        target_st = st_flooded_collapse();
+    } else if sim.fsm_state == st_anchorage() {
+        if sim.breakwaters >= 1 && sim.docks >= 1 && sim.cisterns >= 1 && sim.granaries >= 1 {
+            target_st = st_quay_town();
+        }
+    } else if sim.fsm_state == st_quay_town() {
+        if sim.moral.self_lie_debt >= 2000 {
+            target_st = st_extraction_ward();
+        } else if sim.population >= 31 && sim.water_table_mm >= 1300 && sim.moral.civic_trust_bps >= 8000 && sim.moral.self_lie_debt == 0 {
+            target_st = st_steward_burg();
+        }
+    } else if sim.fsm_state == st_steward_burg() {
+        if sim.moral.self_lie_debt >= 1500 {
+            target_st = st_extraction_ward();
+        }
+    }
+
+    let tr_err: i64 = fsm_try_transition(sim, target_st);
+    if tr_err != err_ok() { return tr_err; }
+    let c_err: i64 = verify_conservation(sim);
+    if c_err != err_ok() { return c_err; }
+    verify_moral_invariants(sim)
+}
+
+fn settlement_hash(sim: &Settlement) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    h = fnv_step(h, sim.seed);
+    h = fnv_step(h, sim.tick);
+    h = fnv_step(h, sim.era);
+    h = fnv_step(h, sim.fsm_state);
+    h = fnv_step(h, sim.population);
+    h = fnv_step(h, sim.tide_mm);
+    h = fnv_step(h, sim.water_table_mm);
+    h = fnv_step(h, sim.salinity_bps);
+    h = fnv_step(h, sim.shelter_bps);
+    h = fnv_step(h, sim.siltation_bps);
+    h = fnv_step(h, sim.timber.current);
+    h = fnv_step(h, sim.stone.current);
+    h = fnv_step(h, sim.food.current);
+    h = fnv_step(h, sim.freshwater.current);
+    h = fnv_step(h, sim.trade.fair_weight_bps);
+    h = fnv_step(h, sim.trade.exports_milli);
+    h = fnv_step(h, sim.trade.imports_milli);
+    h = fnv_step(h, sim.trade.skimmed_surplus_milli);
+    h = fnv_step(h, sim.moral.hardness);
+    h = fnv_step(h, sim.moral.fear);
+    h = fnv_step(h, sim.moral.suspicion);
+    h = fnv_step(h, sim.moral.authority);
+    h = fnv_step(h, sim.moral.self_lie_debt);
+    h = fnv_step(h, sim.moral.unpaid_boon_cost);
+    h = fnv_step(h, sim.moral.civic_trust_bps);
+    h = fnv_step(h, sim.moral.cohesion_bps);
+    h
+}
+
+fn run_scenario(seed: i64, stance: i64, ticks: i64) -> (Settlement, i64) {
+    let mut sim: Settlement = create_settlement(seed);
+    let mut err: i64 = err_ok();
+    err = cmd_build(&mut sim, bld_breakwater(), 150);
+    if err != err_ok() { return (sim, err); }
+    err = cmd_build(&mut sim, bld_dock(), 200);
+    if err != err_ok() { return (sim, err); }
+    err = cmd_build(&mut sim, bld_cistern(), 2400);
+    if err != err_ok() { return (sim, err); }
+    err = cmd_build(&mut sim, bld_granary(), 2600);
+    if err != err_ok() { return (sim, err); }
+    err = cmd_build(&mut sim, bld_timber_mill(), 3100);
+    if err != err_ok() { return (sim, err); }
+    err = cmd_build(&mut sim, bld_watchtower(), 3600);
+    if err != err_ok() { return (sim, err); }
+
+    let mut t: i64 = 0;
+    while t < ticks {
+        err = step_settlement_tick(&mut sim, stance);
+        if err != err_ok() { return (sim, err); }
+        t = t + 1;
+    }
+    (sim, err_ok())
+}
+
+fn main() ~ Console {
+    let mut kat_pass: i64 = 0;
+    let kat_total: i64 = 4;
+
+    // KAT 1: Steward Path reaches STEWARD_BURG, exact conservation, healthy water table, zero self-lie debt
+    let (steward_a, err_sa) = run_scenario(20261201, stance_steward(), 24);
+    let h_steward_a: u64 = settlement_hash(&steward_a);
+    let k1: i64 = if err_sa == err_ok()
+        && steward_a.fsm_state == st_steward_burg()
+        && verify_conservation(&steward_a) == err_ok()
+        && steward_a.water_table_mm >= 1300
+        && steward_a.salinity_bps <= 1200
+        && steward_a.moral.self_lie_debt == 0
+        && steward_a.moral.unpaid_boon_cost == 0
+        && steward_a.trade.tithe_paid_milli > 0
+        { 1 } else { 0 };
+    kat_pass = kat_pass + k1;
+    println!("KAT1_STEWARD_BURG pass={} state={} pop={} wt_mm={} sal_bps={} debt={} hash={:x}",
+        k1, steward_a.fsm_state, steward_a.population, steward_a.water_table_mm,
+        steward_a.salinity_bps, steward_a.moral.self_lie_debt, h_steward_a);
+
+    // KAT 2: Self-Lie Skim Path shifts FSM into EXTRACTION_WARD with recorded moral debt and eroded trust
+    let (extract_sim, err_ex) = run_scenario(20261201, stance_skim_weights(), 24);
+    let h_extract: u64 = settlement_hash(&extract_sim);
+    let k2: i64 = if err_ex == err_ok()
+        && extract_sim.fsm_state == st_extraction_ward()
+        && verify_conservation(&extract_sim) == err_ok()
+        && verify_moral_invariants(&extract_sim) == err_ok()
+        && extract_sim.moral.self_lie_debt > 0
+        && extract_sim.moral.unpaid_boon_cost > 0
+        && extract_sim.moral.civic_trust_bps < steward_a.moral.civic_trust_bps
+        && extract_sim.trade.skimmed_surplus_milli > 0
+        { 1 } else { 0 };
+    kat_pass = kat_pass + k2;
+    println!("KAT2_EXTRACTION_WARD pass={} state={} debt={} boon_cost={} trust={} hash={:x}",
+        k2, extract_sim.fsm_state, extract_sim.moral.self_lie_debt,
+        extract_sim.moral.unpaid_boon_cost, extract_sim.moral.civic_trust_bps, h_extract);
+
+    // KAT 3: Aquifer Overdraw Path depletes water table and transitions FSM to FLOODED_COLLAPSE
+    let (collapse_sim, err_co) = run_scenario(20261201, stance_overdraw_pumps(), 24);
+    let h_collapse: u64 = settlement_hash(&collapse_sim);
+    let k3: i64 = if err_co == err_ok()
+        && collapse_sim.fsm_state == st_flooded_collapse()
+        && verify_conservation(&collapse_sim) == err_ok()
+        && collapse_sim.water_table_mm < 650
+        && collapse_sim.salinity_bps >= 4000
+        { 1 } else { 0 };
+    kat_pass = kat_pass + k3;
+    println!("KAT3_AQUIFER_COLLAPSE pass={} state={} wt_mm={} sal_bps={} hash={:x}",
+        k3, collapse_sim.fsm_state, collapse_sim.water_table_mm, collapse_sim.salinity_bps, h_collapse);
+
+    // KAT 4: Bit-exact replay determinism + seed divergence
+    let (steward_b, err_sb) = run_scenario(20261201, stance_steward(), 24);
+    let (steward_diff, err_sd) = run_scenario(20261202, stance_steward(), 24);
+    let h_steward_b: u64 = settlement_hash(&steward_b);
+    let h_steward_diff: u64 = settlement_hash(&steward_diff);
+    let k4: i64 = if err_sb == err_ok()
+        && err_sd == err_ok()
+        && h_steward_a == h_steward_b
+        && h_steward_a != h_steward_diff
+        { 1 } else { 0 };
+    kat_pass = kat_pass + k4;
+    println!("KAT4_DETERMINISTIC_REPLAY pass={} eq={} diff={}",
+        k4, if h_steward_a == h_steward_b { 1 } else { 0 }, if h_steward_a != h_steward_diff { 1 } else { 0 });
+
+    // 5/5 Planted Failing Controls Rejected Fail-Closed
+    let mut ctrl_rejected: i64 = 0;
+    let ctrl_total: i64 = 5;
+
+    // Control 1: Unbacked resource injection violates exact conservation
+    let mut c1_sim: Settlement = create_settlement(7001);
+    c1_sim.timber.current = c1_sim.timber.current + 1;
+    let r1: i64 = verify_conservation(&c1_sim);
+    if r1 == err_conservation_drift() { ctrl_rejected = ctrl_rejected + 1; }
+    println!("CTRL1_CONSERVATION_TAMPER rejected={} code={}", if r1 == err_conservation_drift() { 1 } else { 0 }, r1);
+
+    // Control 2: Illegal FSM tier skip (ANCHORAGE -> STEWARD_BURG directly)
+    let mut c2_sim: Settlement = create_settlement(7002);
+    let r2: i64 = fsm_try_transition(&mut c2_sim, st_steward_burg());
+    if r2 == err_illegal_transition() { ctrl_rejected = ctrl_rejected + 1; }
+    println!("CTRL2_ILLEGAL_FSM_JUMP rejected={} code={}", if r2 == err_illegal_transition() { 1 } else { 0 }, r2);
+
+    // Control 3: Dry-foundation granary placed below active tide datum without wet piling
+    let mut c3_sim: Settlement = create_settlement(7003);
+    let r3: i64 = cmd_build(&mut c3_sim, bld_granary(), 100);
+    if r3 == err_flooded_no_piling() { ctrl_rejected = ctrl_rejected + 1; }
+    println!("CTRL3_FLOODED_NO_PILING rejected={} code={}", if r3 == err_flooded_no_piling() { 1 } else { 0 }, r3);
+
+    // Control 4: Weight skim with forged zero self-lie debt rejected by moral ledger
+    let mut c4_sim: Settlement = create_settlement(7004);
+    c4_sim.trade.fair_weight_bps = 8500;
+    c4_sim.trade.skimmed_surplus_milli = 2500;
+    c4_sim.moral.self_lie_debt = 0;
+    c4_sim.moral.unpaid_boon_cost = 0;
+    let r4: i64 = verify_moral_invariants(&c4_sim);
+    if r4 == err_unaccounted_self_lie() { ctrl_rejected = ctrl_rejected + 1; }
+    println!("CTRL4_UNRECORDED_SELF_LIE rejected={} code={}", if r4 == err_unaccounted_self_lie() { 1 } else { 0 }, r4);
+
+    // Control 5: Aquifer overdraw exceeding physical water table rejected fail-closed
+    let mut c5_sim: Settlement = create_settlement(7005);
+    let r5: i64 = cmd_pump_aquifer(&mut c5_sim, 500000);
+    if r5 == err_aquifer_underflow() { ctrl_rejected = ctrl_rejected + 1; }
+    println!("CTRL5_AQUIFER_UNDERFLOW rejected={} code={}", if r5 == err_aquifer_underflow() { 1 } else { 0 }, r5);
+
+    println!("LOW_WATER_MORAL_CIV_SUMMARY kat={}/{} planted_controls_rejected={}/{} steward_hash={:x} extract_hash={:x} collapse_hash={:x}",
+        kat_pass, kat_total, ctrl_rejected, ctrl_total, h_steward_a, h_extract, h_collapse);
+    if kat_pass != kat_total || ctrl_rejected != ctrl_total {
+        println!("FAIL: low water moral settlement civ checks failed");
+    } else {
+        println!("PASS: low water moral settlement civ verified ({}/{} KAT, {}/{} controls rejected)",
+            kat_pass, kat_total, ctrl_rejected, ctrl_total);
+    }
+}
