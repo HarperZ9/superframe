@@ -1,6 +1,6 @@
 # Contributing
 
-This repository is part of the Project Telos public surface. Keep changes small, tested, and easy for public users and developers to verify.
+This repository is part of the The Playground (HarperZ9/superframe) public surface. Keep changes small, tested, and easy for public users and developers to verify.
 
 Before sending a change:
 

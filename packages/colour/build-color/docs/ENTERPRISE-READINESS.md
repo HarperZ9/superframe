@@ -1,6 +1,6 @@
 # Build Color Enterprise Readiness
 
-Build Color is the color-science engine of the build/Project Telos family: a
+Build Color is the color-science engine of The Playground (HarperZ9/superframe) and BuildLang ecosystem: a
 dependency-light, deterministic library that turns color operations into reproducible,
 inspectable results. It is designed to be used alone as a library or CLI, and as a
 component other flagships (Calibrate Pro, the build tooling) depend on.
@@ -26,7 +26,7 @@ component other flagships (Calibrate Pro, the build tooling) depend on.
   which makes results reproducible and diffable across runs and machines.
 - File outputs (ICC, `.cube` LUT, images) are the durable artifacts; they can be
   re-generated from the same inputs and checked byte-for-byte where the format is stable.
-- When used inside Project Telos, color operations and their outputs can be referenced by
+- When used inside The Playground and The Flywheel, color operations and their outputs can be referenced by
   content hash rather than carrying raw pixel data through every context window.
 
 ## Dependencies and boundary
@@ -38,7 +38,7 @@ component other flagships (Calibrate Pro, the build tooling) depend on.
 
 ## Quality gates
 
-- `ruff check .` (style), `mypy` (types — the numeric core is type-clean; the GUI adapter
+- `ruff check .` (style), `mypy` (types: the numeric core is type-clean; the GUI adapter
   is boundary-typed), and `pytest` with coverage run in CI on every push and pull request.
 - Releases are built and published to PyPI via OIDC trusted publishing; no API token is
   stored in the repository.
