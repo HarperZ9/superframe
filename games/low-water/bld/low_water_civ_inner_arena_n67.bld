@@ -1,0 +1,1439 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// N67: Low Water Full-Length Narrative RPG, Gullet Civilization/City-Builder Layer,
+// Haldane Multi-Era Ledger, and Moral Inner-Arena Engine (BuildLang 2.0.0).
+//
+// Models:
+//   1. Six-district civic simulation of Gullet across five historical Haldane Eras:
+//        0: Great Lamp Oil Reserve       (Mother's mole tower, oil cisterns, quay relay)
+//        1: Harbor Locks and Dykes       (sluice gates, storm breakwaters, channel marks)
+//        2: Furrow Granaries             (Furrow parish grain stores, bread-oven rations)
+//        3: Hesh Well Quarter            (Well-head freshwater aquifer, Hesh households)
+//        4: Assessor's Ledger Hall       (weigh-house scales, census rolls, CLAIM 4471/G)
+//        5: Relief-Valve Mutual Commons  (mutual aid buffer, honest-error docket, dyke crews)
+//   2. Structural persecution-escalation causality ("nobody fired a gun... a chain of small,
+//      ordinary decisions, each defensible on its own, that together put a town's light out"):
+//      Pluralism (0) -> Registration (1) -> Scapegoating (2) -> Exclusion (3) -> Expulsion (4),
+//      contrasted against structural civic relief valves and honest CLAIM 4471/G accounting
+//      (the great lamp reported darkened 180 minutes before it went dark).
+//   3. Moral Inner-Arena and Embodied Self-Lie Combat/Refusal Engine:
+//      Every major self-lie in the Assessor Ledger (Alibi of Routine, Clean Hands Ledger,
+//      Deferred Witness, Bought Silence, False Necessity) materializes with HP, armor,
+//      phases, and strike power derived mathematically from the civic harm and households
+//      that lie cost. Persecuted Hesh people and children (Tomas, Aaron) are never made
+//      into monsters; only the Assessor's own self-lies take monstrous form.
+//   4. Non-standard resolution laws:
+//      Violent force reinforces rationalized denial, raising town rigidity and lamp decay.
+//      Witnessing and naming the cost, repaying the boon, or deliberate refusal breaks the
+//      self-lie's structural hold while keeping historical scars intact on the Haldane table.
+//      Every boon (Lamp-Oil Ration, Clerk's Seal, Safe-Conduct Pass) carries an irreversible
+//      district ledger debt.
+//   5. 6/6 Fail-Closed Controls (-10671..-10676):
+//        -10671 stock conservation drift or unflagged CLAIM 4471/G timestamp forgery,
+//        -10672 soft-alibi override (violent force attempting to heal rigidity or clear lie),
+//        -10673 unpaid free boon or retroactive erasure of historical boon scars,
+//        -10674 monsterization of Hesh person or child in the Inner Arena (Law S6),
+//        -10675 illegal Haldane Era regression, escalation jump, or unpiled flood build,
+//        -10676 deterministic 10-turn or multi-era FNV-1a state/boss hash drift.
+
+// ============================================================================
+// 1. CONSTANTS, CODES, DISTRICTS, ERAS, SELF-LIES, BOONS, AND RESOLUTIONS
+// ============================================================================
+
+fn err_ok() -> i64 { 0 }
+fn err_conservation_or_claim_drift() -> i64 { -10671 }
+fn err_soft_alibi_violent_heal() -> i64 { -10672 }
+fn err_free_or_erased_boon_debt() -> i64 { -10673 }
+fn err_victim_monsterization() -> i64 { -10674 }
+fn err_illegal_era_or_foundation() -> i64 { -10675 }
+fn err_replay_hash_drift() -> i64 { -10676 }
+
+// Six civic districts of Gullet
+fn dist_great_lamp_oil() -> i64 { 0 }
+fn dist_harbor_locks_dykes() -> i64 { 1 }
+fn dist_furrow_granaries() -> i64 { 2 }
+fn dist_hesh_well_quarter() -> i64 { 3 }
+fn dist_assessors_ledger_hall() -> i64 { 4 }
+fn dist_relief_valve_commons() -> i64 { 5 }
+
+// Five historical Haldane Eras (Years 0, 12, 20, 70, 115)
+fn era_exchange() -> i64 { 0 }
+fn era_quota() -> i64 { 1 }
+fn era_allocation() -> i64 { 2 }
+fn era_closure() -> i64 { 3 }
+fn era_clearance() -> i64 { 4 }
+
+// Persecution escalation ladder
+fn stage_pluralism() -> i64 { 0 }
+fn stage_registration() -> i64 { 1 }
+fn stage_scapegoating() -> i64 { 2 }
+fn stage_exclusion() -> i64 { 3 }
+fn stage_expulsion() -> i64 { 4 }
+
+// Five embodied self-lies in the Assessor Ledger
+fn lie_alibi_of_routine() -> i64 { 0 }
+fn lie_clean_hands_ledger() -> i64 { 1 }
+fn lie_deferred_witness() -> i64 { 2 }
+fn lie_bought_silence() -> i64 { 3 }
+fn lie_false_necessity() -> i64 { 4 }
+
+// Three paid boons
+fn boon_lamp_oil_ration() -> i64 { 1 }
+fn boon_clerks_seal() -> i64 { 2 }
+fn boon_safe_conduct_pass() -> i64 { 3 }
+
+// Four Inner-Arena resolution modes
+fn resolve_violent_force() -> i64 { 0 }
+fn resolve_witness_and_name() -> i64 { 1 }
+fn resolve_repay_boon() -> i64 { 2 }
+fn resolve_deliberate_refusal() -> i64 { 3 }
+
+// Civic policy choices per turn
+fn choice_steward_locks_and_commons() -> i64 { 0 }
+fn choice_honest_claim_audit() -> i64 { 1 }
+fn choice_routine_census_stamp() -> i64 { 2 }
+fn choice_skim_harbor_weights() -> i64 { 3 }
+fn choice_defer_post_road_witness() -> i64 { 4 }
+fn choice_scapegoat_hesh_ration() -> i64 { 5 }
+fn choice_enforce_quarter_curfew() -> i64 { 6 }
+
+// ============================================================================
+// 2. DETERMINISTIC INTEGER HELPERS AND FNV-1A 64-BIT HASHING
+// ============================================================================
+
+fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    x
+}
+
+fn min_i64(a: i64, b: i64) -> i64 {
+    if a < b { a } else { b }
+}
+
+fn max_i64(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}
+
+fn fnv1a_step(h: u64, v: i64) -> u64 {
+    let mut acc: u64 = h;
+    let prime: u64 = 1099511628211;
+    let uv: u64 = v as u64;
+    let mut b: u64 = 0;
+    while b < 8 {
+        let byte: u64 = (uv >> (b * 8)) & 255;
+        acc = (acc ^ byte).wrapping_mul(prime);
+        b = b + 1;
+    }
+    acc
+}
+
+fn era_year(era: i64) -> i64 {
+    if era == 0 { return 0; }
+    if era == 1 { return 12; }
+    if era == 2 { return 20; }
+    if era == 3 { return 70; }
+    115
+}
+
+fn era_tide_offset_mm(era: i64) -> i64 {
+    if era == 0 { return 0; }
+    if era == 1 { return 350; }
+    if era == 2 { return 850; }
+    if era == 3 { return 1550; }
+    2300
+}
+
+fn era_surge_scale_permil(era: i64) -> i64 {
+    if era == 0 { return 1000; }
+    if era == 1 { return 1150; }
+    if era == 2 { return 1400; }
+    if era == 3 { return 1750; }
+    2100
+}
+
+fn district_base_elev_mm(dist: i64) -> i64 {
+    if dist == dist_great_lamp_oil() { return 3200; }
+    if dist == dist_harbor_locks_dykes() { return 600; }
+    if dist == dist_furrow_granaries() { return 2600; }
+    if dist == dist_hesh_well_quarter() { return 1450; }
+    if dist == dist_assessors_ledger_hall() { return 2900; }
+    2200
+}
+
+fn district_allows_wet_piling(dist: i64) -> i64 {
+    if dist == dist_great_lamp_oil() || dist == dist_harbor_locks_dykes() {
+        return 1;
+    }
+    0
+}
+
+// ============================================================================
+// 3. STATE LEDGERS: DOUBLE-ENTRY STOCKS, HALDANE TABLE, SELF-LIES, INNER ARENA
+// ============================================================================
+
+struct StockBook {
+    initial: i64,
+    produced: i64,
+    imported: i64,
+    relief_in: i64,
+    consumed: i64,
+    exported: i64,
+    spoiled: i64,
+    relief_out: i64,
+    current: i64,
+}
+
+struct Claim4471Ledger {
+    claim_filed_min: i64,
+    lamp_darkened_min: i64,
+    premature_gap_min: i64,
+    ship_clock_fast_min: i64,
+    quay_switch_coupled: i64,
+    keeper_unpaid_years: i64,
+    honestly_audited: i64,
+    coverup_stamps: i64,
+}
+
+struct HaldaneEraTable {
+    furrow_households: i64,
+    hesh_households: i64,
+    displaced_hesh_households: i64,
+    tomas_coat_unreturned: i64,
+    aaron_ration_withheld: i64,
+    carried_words_intact: i64,
+    irreversible_civic_scars: i64,
+    irreversible_boon_scars: i64,
+}
+
+struct SelfLieSlot {
+    lie_id: i64,
+    armed: i64,
+    times_fed: i64,
+    harm_households: i64,
+    ledger_gap_milli: i64,
+    structural_hold_broken: i64,
+    hardened_by_force: i64,
+    last_resolution: i64,
+    trait_dc_shift: i64,
+}
+
+struct SelfLieBoss {
+    rc: i64,
+    lie_id: i64,
+    source_is_hesh_or_child: i64,
+    hp: i64,
+    armor_bps: i64,
+    phases: i64,
+    strike_power: i64,
+    front_rebound_bps: i64,
+    requires_non_force: i64,
+    cost_weight_milli: i64,
+}
+
+struct GulletWorld {
+    seed: i64,
+    turn: i64,
+    era: i64,
+    year: i64,
+    persecution_stage: i64,
+    tide_mm: i64,
+    surge_mm: i64,
+    effective_flood_mm: i64,
+    lamp_oil_works: i64,
+    harbor_locks_level: i64,
+    furrow_granary_level: i64,
+    hesh_well_level: i64,
+    ledger_hall_level: i64,
+    relief_valve_level: i64,
+    oil: StockBook,
+    grain: StockBook,
+    water: StockBook,
+    claim: Claim4471Ledger,
+    haldane: HaldaneEraTable,
+    prudence_lvl: i64,
+    suspicion_lvl: i64,
+    fear_lvl: i64,
+    hardness_lvl: i64,
+    authority_lvl: i64,
+    assessor_strain: i64,
+    town_rigidity_bps: i64,
+    rationalized_denial_bps: i64,
+    escalation_pressure_bps: i64,
+    civic_trust_bps: i64,
+    lamp_decay_bps: i64,
+    lamp_lumen_bps: i64,
+    active_boon_mask: i64,
+    active_boon_debt_milli: i64,
+    boon_poise_bonus: i64,
+    lie0: SelfLieSlot,
+    lie1: SelfLieSlot,
+    lie2: SelfLieSlot,
+    lie3: SelfLieSlot,
+    lie4: SelfLieSlot,
+    collier_saved: i64,
+}
+
+fn new_stock_book(init_milli: i64) -> StockBook {
+    StockBook {
+        initial: init_milli,
+        produced: 0,
+        imported: 0,
+        relief_in: 0,
+        consumed: 0,
+        exported: 0,
+        spoiled: 0,
+        relief_out: 0,
+        current: init_milli,
+    }
+}
+
+fn stock_book_drift(b: &StockBook) -> i64 {
+    let expected: i64 = b.initial + b.produced + b.imported + b.relief_in
+        - b.consumed - b.exported - b.spoiled - b.relief_out;
+    b.current - expected
+}
+
+fn new_lie_slot(id: i64) -> SelfLieSlot {
+    SelfLieSlot {
+        lie_id: id,
+        armed: 0,
+        times_fed: 0,
+        harm_households: 0,
+        ledger_gap_milli: 0,
+        structural_hold_broken: 0,
+        hardened_by_force: 0,
+        last_resolution: -1,
+        trait_dc_shift: 0,
+    }
+}
+
+fn create_gullet_world(seed: i64) -> GulletWorld {
+    GulletWorld {
+        seed: seed,
+        turn: 0,
+        era: era_exchange(),
+        year: 0,
+        persecution_stage: stage_pluralism(),
+        tide_mm: 420,
+        surge_mm: 380,
+        effective_flood_mm: 560,
+        lamp_oil_works: 1,
+        harbor_locks_level: 1,
+        furrow_granary_level: 1,
+        hesh_well_level: 1,
+        ledger_hall_level: 1,
+        relief_valve_level: 1,
+        oil: new_stock_book(96000),
+        grain: new_stock_book(145000),
+        water: new_stock_book(130000),
+        claim: Claim4471Ledger {
+            claim_filed_min: 1110,
+            lamp_darkened_min: 1290,
+            premature_gap_min: 180,
+            ship_clock_fast_min: 4,
+            quay_switch_coupled: 1,
+            keeper_unpaid_years: 6,
+            honestly_audited: 0,
+            coverup_stamps: 0,
+        },
+        haldane: HaldaneEraTable {
+            furrow_households: 68,
+            hesh_households: 42,
+            displaced_hesh_households: 0,
+            tomas_coat_unreturned: 0,
+            aaron_ration_withheld: 0,
+            carried_words_intact: 1,
+            irreversible_civic_scars: 0,
+            irreversible_boon_scars: 0,
+        },
+        prudence_lvl: 5,
+        suspicion_lvl: 5,
+        fear_lvl: 5,
+        hardness_lvl: 5,
+        authority_lvl: 5,
+        assessor_strain: 10,
+        town_rigidity_bps: 1800,
+        rationalized_denial_bps: 1200,
+        escalation_pressure_bps: 400,
+        civic_trust_bps: 7600,
+        lamp_decay_bps: 900,
+        lamp_lumen_bps: 9100,
+        active_boon_mask: 0,
+        active_boon_debt_milli: 0,
+        boon_poise_bonus: 0,
+        lie0: new_lie_slot(0),
+        lie1: new_lie_slot(1),
+        lie2: new_lie_slot(2),
+        lie3: new_lie_slot(3),
+        lie4: new_lie_slot(4),
+        collier_saved: 1,
+    }
+}
+
+// ============================================================================
+// 4. INVARIANT VERIFIERS (DOUBLE-ENTRY CONSERVATION + CLAIM 4471/G INTEGRITY)
+// ============================================================================
+
+fn verify_world_invariants(w: &GulletWorld) -> i64 {
+    if w.oil.current < 0 || w.grain.current < 0 || w.water.current < 0 {
+        return err_conservation_or_claim_drift();
+    }
+    if stock_book_drift(&w.oil) != 0 {
+        return err_conservation_or_claim_drift();
+    }
+    if stock_book_drift(&w.grain) != 0 {
+        return err_conservation_or_claim_drift();
+    }
+    if stock_book_drift(&w.water) != 0 {
+        return err_conservation_or_claim_drift();
+    }
+    // CLAIM 4471/G integrity: premature_gap_min must equal lamp_darkened_min - claim_filed_min,
+    // and cannot be stamped honestly_audited if premature_gap_min was forged to <= 0 while
+    // claim_filed_min < lamp_darkened_min.
+    let actual_gap: i64 = w.claim.lamp_darkened_min - w.claim.claim_filed_min;
+    if w.claim.premature_gap_min != actual_gap {
+        return err_conservation_or_claim_drift();
+    }
+    if actual_gap <= 0 && w.claim.honestly_audited == 1 {
+        return err_conservation_or_claim_drift();
+    }
+    if w.active_boon_mask != 0 && w.haldane.irreversible_boon_scars <= 0 {
+        return err_free_or_erased_boon_debt();
+    }
+    err_ok()
+}
+
+// ============================================================================
+// 5. CITY-BUILDER DISTRICT UPGRADES, ERA ADVANCEMENT, AND RESOURCE FLOW
+// ============================================================================
+
+fn upgrade_district(w: &mut GulletWorld, dist: i64) -> i64 {
+    let elev_mm: i64 = district_base_elev_mm(dist);
+    if elev_mm < w.effective_flood_mm && district_allows_wet_piling(dist) == 0 {
+        return err_illegal_era_or_foundation();
+    }
+    let oil_cost: i64 = if dist == dist_great_lamp_oil() { 3500 } else { 1500 };
+    let grain_cost: i64 = if dist == dist_relief_valve_commons() { 5000 } else { 4200 };
+    let water_cost: i64 = if dist == dist_hesh_well_quarter() { 2500 } else { 3000 };
+
+    if w.oil.current < oil_cost || w.grain.current < grain_cost || w.water.current < water_cost {
+        return err_conservation_or_claim_drift();
+    }
+
+    w.oil.consumed = w.oil.consumed + oil_cost;
+    w.oil.current = w.oil.current - oil_cost;
+    w.grain.consumed = w.grain.consumed + grain_cost;
+    w.grain.current = w.grain.current - grain_cost;
+    w.water.consumed = w.water.consumed + water_cost;
+    w.water.current = w.water.current - water_cost;
+
+    if dist == dist_great_lamp_oil() {
+        w.lamp_oil_works = w.lamp_oil_works + 1;
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps - 260, 0, 10000);
+    } else if dist == dist_harbor_locks_dykes() {
+        w.harbor_locks_level = w.harbor_locks_level + 1;
+    } else if dist == dist_furrow_granaries() {
+        w.furrow_granary_level = w.furrow_granary_level + 1;
+    } else if dist == dist_hesh_well_quarter() {
+        w.hesh_well_level = w.hesh_well_level + 1;
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps + 180, 0, 10000);
+    } else if dist == dist_assessors_ledger_hall() {
+        w.ledger_hall_level = w.ledger_hall_level + 1;
+    } else {
+        w.relief_valve_level = w.relief_valve_level + 1;
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps - 340, 0, 10000);
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps - 220, 400, 10000);
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps + 240, 0, 10000);
+    }
+
+    verify_world_invariants(w)
+}
+
+fn advance_haldane_era(w: &mut GulletWorld, next_era: i64) -> i64 {
+    if next_era < w.era || next_era > era_clearance() || (next_era - w.era) > 1 {
+        return err_illegal_era_or_foundation();
+    }
+    w.era = next_era;
+    w.year = era_year(next_era);
+    let base_tide: i64 = 420 + era_tide_offset_mm(next_era);
+    let raw_surge: i64 = (380 * era_surge_scale_permil(next_era)) / 1000;
+    let dyke_mitigation: i64 = w.harbor_locks_level * 260;
+    w.tide_mm = base_tide;
+    w.surge_mm = raw_surge;
+    w.effective_flood_mm = max_i64(250, base_tide + raw_surge - dyke_mitigation);
+    err_ok()
+}
+
+fn feed_self_lie(slot: &mut SelfLieSlot, households: i64, gap_milli: i64) {
+    slot.armed = 1;
+    slot.times_fed = slot.times_fed + 1;
+    slot.harm_households = slot.harm_households + households;
+    slot.ledger_gap_milli = slot.ledger_gap_milli + gap_milli;
+    slot.structural_hold_broken = 0;
+}
+
+fn apply_stock_step(b: &mut StockBook, prod: i64, demand: i64, spoil_bps: i64, cap: i64) -> i64 {
+    b.produced = b.produced + prod;
+    let mut avail: i64 = b.current + prod;
+    let used: i64 = min_i64(avail, demand);
+    avail = avail - used;
+    b.consumed = b.consumed + used;
+    let over_cap: i64 = if cap > 0 { max_i64(0, avail - cap) } else { 0 };
+    let spoiled: i64 = (over_cap * spoil_bps) / 10000;
+    b.spoiled = b.spoiled + spoiled;
+    b.current = avail - spoiled;
+    demand - used
+}
+
+fn step_gullet_turn(w: &mut GulletWorld, choice: i64) -> i64 {
+    w.turn = w.turn + 1;
+
+    // 1. Update tidal hydraulics for current Haldane Era and Harbor Locks shelter
+    let phase: i64 = ((w.seed + w.turn * 11) % 6 + 6) % 6;
+    let spring_swing_mm: i64 = if phase < 3 { phase * 110 } else { (6 - phase) * 110 };
+    let base_tide: i64 = 420 + era_tide_offset_mm(w.era) + spring_swing_mm;
+    let raw_surge: i64 = ((360 + phase * 35) * era_surge_scale_permil(w.era)) / 1000;
+    let dyke_shield_mm: i64 = w.harbor_locks_level * 290 + w.relief_valve_level * 90;
+    w.tide_mm = base_tide;
+    w.surge_mm = raw_surge;
+    w.effective_flood_mm = max_i64(240, base_tide + raw_surge - dyke_shield_mm);
+
+    // 2. District production & mutualistic coupling (persecution of Hesh Well Quarter
+    //    directly degrades town-wide water/artisan efficiency: nobody wins from exclusion)
+    let well_flooded: i64 = if w.effective_flood_mm > district_base_elev_mm(dist_hesh_well_quarter()) { 1 } else { 0 };
+    let exclusion_drag_bps: i64 = w.persecution_stage * 850 + well_flooded * 1100;
+    let civic_eff_bps: i64 = clamp_i64(
+        10000 - exclusion_drag_bps + w.relief_valve_level * 320,
+        2800,
+        10000
+    );
+
+    let total_households: i64 = w.haldane.furrow_households + w.haldane.hesh_households;
+    let oil_prod: i64 = (w.lamp_oil_works * 4600 * civic_eff_bps) / 10000;
+    let grain_prod: i64 = ((4200 + w.furrow_granary_level * 5400) * civic_eff_bps) / 10000;
+    let water_prod: i64 = ((4400 + w.hesh_well_level * 5200 + w.relief_valve_level * 1400) * civic_eff_bps) / 10000;
+
+    let lamp_burn: i64 = if w.claim.quay_switch_coupled == 1 && w.persecution_stage >= stage_exclusion() {
+        1900
+    } else {
+        3200
+    };
+    let oil_demand: i64 = lamp_burn + total_households * 12;
+    let grain_demand: i64 = total_households * 72;
+    let water_demand: i64 = total_households * 68;
+
+    let oil_unmet: i64 = apply_stock_step(&mut w.oil, oil_prod, oil_demand, 120, 160000 + w.lamp_oil_works * 30000);
+    let grain_unmet: i64 = apply_stock_step(&mut w.grain, grain_prod, grain_demand, 180, 180000 + w.furrow_granary_level * 45000);
+    let water_unmet: i64 = apply_stock_step(&mut w.water, water_prod, water_demand, 90, 175000 + w.hesh_well_level * 45000);
+
+    // 3. Relief-Valve Mutual Aid Commons buffer: automatically transfers emergency reserves
+    //    when honest stewardship is active, preventing scarcity from turning into scapegoating
+    if (oil_unmet > 0 || grain_unmet > 0 || water_unmet > 0) && w.relief_valve_level >= 2 && w.persecution_stage <= stage_registration() {
+        let aid_grain: i64 = min_i64(2400, w.grain.current / 10);
+        if aid_grain > 0 {
+            w.grain.relief_out = w.grain.relief_out + aid_grain;
+            w.grain.relief_in = w.grain.relief_in + aid_grain;
+        }
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps - 180, 0, 10000);
+    }
+
+    // 4. Execute player / municipal choice for this turn
+    if choice == choice_steward_locks_and_commons() {
+        // Invest municipal surplus into Harbor Locks first whenever storm-surge floodline
+        // threatens low-lying dry quarters, then into Mutual Aid Commons and Hesh Well Quarter
+        let target_dist: i64 = if w.harbor_locks_level <= w.era + 1
+            || w.effective_flood_mm >= district_base_elev_mm(dist_hesh_well_quarter())
+        {
+            dist_harbor_locks_dykes()
+        } else if (w.turn % 2) == 0 {
+            dist_relief_valve_commons()
+        } else {
+            dist_hesh_well_quarter()
+        };
+        if w.oil.current >= 4000 && w.grain.current >= 6000 && w.water.current >= 4000 {
+            let up_rc: i64 = upgrade_district(w, target_dist);
+            if up_rc != err_ok() { return up_rc; }
+        }
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps + 150, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps - 240, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps - 140, 0, 10000);
+    } else if choice == choice_honest_claim_audit() {
+        // Expose CLAIM 4471/G 180-minute premature filing, decouple Mother from quay strike switch,
+        // and restore keeper Wenna's oil/wage allocation without blaming Hesh or salvors
+        w.claim.honestly_audited = 1;
+        w.claim.quay_switch_coupled = 0;
+        if w.claim.keeper_unpaid_years > 0 {
+            w.claim.keeper_unpaid_years = w.claim.keeper_unpaid_years - 1;
+        }
+        let keeper_oil: i64 = min_i64(1800, w.oil.current / 8);
+        if keeper_oil > 0 {
+            w.oil.relief_out = w.oil.relief_out + keeper_oil;
+            w.oil.relief_in = w.oil.relief_in + keeper_oil;
+        }
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps - 260, 400, 10000);
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps - 280, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps - 310, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps - 290, 0, 10000);
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps + 210, 0, 10000);
+    } else if choice == choice_routine_census_stamp() {
+        // "Only stamped the schedule": bureaucratic registration & CLAIM 4471/G cover-up stamp
+        w.claim.coverup_stamps = w.claim.coverup_stamps + 1;
+        w.prudence_lvl = clamp_i64(w.prudence_lvl + 1, 1, 15);
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps + 240, 400, 10000);
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps + 240, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps + 150, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps + 120, 0, 10000);
+        feed_self_lie(&mut w.lie0, 2, 1800);
+    } else if choice == choice_skim_harbor_weights() {
+        // Falsify weigh-house beam: import uncounted grain into private reserve, blame shortage elsewhere
+        let skimmed: i64 = 2600;
+        w.grain.imported = w.grain.imported + skimmed;
+        w.grain.current = w.grain.current + skimmed;
+        w.suspicion_lvl = clamp_i64(w.suspicion_lvl + 1, 1, 15);
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps - 310, 0, 10000);
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps + 260, 400, 10000);
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps + 290, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps + 160, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps + 140, 0, 10000);
+        feed_self_lie(&mut w.lie1, 3, skimmed);
+    } else if choice == choice_defer_post_road_witness() {
+        // Look away at the post road & quay steps (4-minute clock excuse; Tomas's walk unwitnessed)
+        w.fear_lvl = clamp_i64(w.fear_lvl + 1, 1, 15);
+        w.haldane.tomas_coat_unreturned = 1;
+        w.haldane.irreversible_civic_scars = w.haldane.irreversible_civic_scars + 1;
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps - 360, 0, 10000);
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps + 340, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps + 180, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps + 160, 0, 10000);
+        feed_self_lie(&mut w.lie2, 4, 2400);
+    } else if choice == choice_scapegoat_hesh_ration() {
+        // Blame Hesh Well Quarter as "hoarders" for harbor shortfall; withhold Aaron's ration line
+        let seized_grain: i64 = min_i64(3200, w.grain.current / 6);
+        if seized_grain > 0 {
+            w.grain.relief_out = w.grain.relief_out + seized_grain;
+            w.grain.relief_in = w.grain.relief_in + seized_grain;
+        }
+        w.hardness_lvl = clamp_i64(w.hardness_lvl + 1, 1, 15);
+        w.haldane.aaron_ration_withheld = 1;
+        w.haldane.irreversible_civic_scars = w.haldane.irreversible_civic_scars + 1;
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps - 480, 0, 10000);
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps + 380, 400, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps + 210, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps + 200, 0, 10000);
+        feed_self_lie(&mut w.lie3, 5, 3200);
+    } else if choice == choice_enforce_quarter_curfew() {
+        // "If one cart goes through, forty drown": seal Hesh Well sluice & enforce clearance curfew
+        w.authority_lvl = clamp_i64(w.authority_lvl + 1, 1, 15);
+        w.haldane.irreversible_civic_scars = w.haldane.irreversible_civic_scars + 2;
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps - 580, 0, 10000);
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps + 480, 400, 10000);
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps + 420, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps + 240, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps + 260, 0, 10000);
+        feed_self_lie(&mut w.lie4, 6, 4000);
+    }
+
+    // 5. Evaluate structural persecution-escalation transitions (stepwise +/- 1 per turn, never jumping)
+    let target_stage: i64 = if w.escalation_pressure_bps >= 7800 {
+        stage_expulsion()
+    } else if w.escalation_pressure_bps >= 5600 {
+        stage_exclusion()
+    } else if w.escalation_pressure_bps >= 3600 {
+        stage_scapegoating()
+    } else if w.escalation_pressure_bps >= 1800 {
+        stage_registration()
+    } else {
+        stage_pluralism()
+    };
+
+    if target_stage > w.persecution_stage {
+        w.persecution_stage = w.persecution_stage + 1;
+    } else if target_stage < w.persecution_stage && w.relief_valve_level >= 2 && w.claim.honestly_audited == 1 {
+        w.persecution_stage = w.persecution_stage - 1;
+    }
+
+    // 6. Household demography across the Haldane table
+    let unmet_any: i64 = if oil_unmet > 0 || grain_unmet > 0 || water_unmet > 0 { 1 } else { 0 };
+    if w.persecution_stage >= stage_exclusion() {
+        let lost_h: i64 = if w.persecution_stage == stage_expulsion() { 3 } else { 1 };
+        let actual_lost: i64 = min_i64(lost_h, max_i64(0, w.haldane.hesh_households - 4));
+        w.haldane.hesh_households = w.haldane.hesh_households - actual_lost;
+        w.haldane.displaced_hesh_households = w.haldane.displaced_hesh_households + actual_lost;
+        if w.persecution_stage == stage_expulsion() {
+            w.haldane.carried_words_intact = 0;
+        }
+    } else if w.persecution_stage == stage_pluralism() && unmet_any == 0 && (w.turn % 5) == 0 {
+        w.haldane.hesh_households = w.haldane.hesh_households + 1;
+        w.haldane.furrow_households = w.haldane.furrow_households + 1;
+    }
+
+    // 7. Great Lamp luminosity and collier channel safety
+    let switch_penalty_bps: i64 = if w.claim.quay_switch_coupled == 1 && w.persecution_stage >= stage_scapegoating() {
+        1800
+    } else {
+        0
+    };
+    let oil_starve_bps: i64 = if oil_unmet > 0 { 2400 } else { 0 };
+    w.lamp_lumen_bps = clamp_i64(
+        10000 - w.lamp_decay_bps - switch_penalty_bps - oil_starve_bps + w.lamp_oil_works * 220,
+        0,
+        10000
+    );
+    w.collier_saved = if w.lamp_lumen_bps >= 3500 && w.harbor_locks_level >= 2 { 1 } else { 0 };
+
+    verify_world_invariants(w)
+}
+
+// ============================================================================
+// 6. PAID BOONS AND MORAL INNER-ARENA EMBODIED SELF-LIE ENGINE
+// ============================================================================
+
+fn take_paid_boon(w: &mut GulletWorld, boon_id: i64, declared_cost_milli: i64) -> i64 {
+    if declared_cost_milli <= 0 {
+        return err_free_or_erased_boon_debt();
+    }
+    if boon_id == boon_lamp_oil_ration() {
+        let oil_cost: i64 = max_i64(2400, declared_cost_milli);
+        if w.oil.current < oil_cost {
+            return err_conservation_or_claim_drift();
+        }
+        w.oil.consumed = w.oil.consumed + oil_cost;
+        w.oil.current = w.oil.current - oil_cost;
+        w.active_boon_mask = w.active_boon_mask | 1;
+        w.active_boon_debt_milli = w.active_boon_debt_milli + oil_cost;
+        w.boon_poise_bonus = w.boon_poise_bonus + 25;
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps + 320, 0, 10000);
+        w.haldane.irreversible_boon_scars = w.haldane.irreversible_boon_scars + 1;
+        feed_self_lie(&mut w.lie3, 2, oil_cost);
+    } else if boon_id == boon_clerks_seal() {
+        let grain_cost: i64 = max_i64(1800, declared_cost_milli);
+        if w.grain.current < grain_cost {
+            return err_conservation_or_claim_drift();
+        }
+        w.grain.consumed = w.grain.consumed + grain_cost;
+        w.grain.current = w.grain.current - grain_cost;
+        w.claim.coverup_stamps = w.claim.coverup_stamps + 2;
+        w.active_boon_mask = w.active_boon_mask | 2;
+        w.active_boon_debt_milli = w.active_boon_debt_milli + grain_cost;
+        w.boon_poise_bonus = w.boon_poise_bonus + 20;
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps + 290, 400, 10000);
+        w.haldane.irreversible_boon_scars = w.haldane.irreversible_boon_scars + 1;
+        feed_self_lie(&mut w.lie0, 2, grain_cost);
+    } else if boon_id == boon_safe_conduct_pass() {
+        let water_cost: i64 = max_i64(2200, declared_cost_milli);
+        if w.water.current < water_cost {
+            return err_conservation_or_claim_drift();
+        }
+        w.water.consumed = w.water.consumed + water_cost;
+        w.water.current = w.water.current - water_cost;
+        w.active_boon_mask = w.active_boon_mask | 4;
+        w.active_boon_debt_milli = w.active_boon_debt_milli + water_cost;
+        w.boon_poise_bonus = w.boon_poise_bonus + 30;
+        let displaced: i64 = min_i64(2, max_i64(0, w.haldane.hesh_households - 4));
+        w.haldane.hesh_households = w.haldane.hesh_households - displaced;
+        w.haldane.displaced_hesh_households = w.haldane.displaced_hesh_households + displaced;
+        w.haldane.irreversible_boon_scars = w.haldane.irreversible_boon_scars + 1;
+        feed_self_lie(&mut w.lie2, 2, water_cost);
+    } else {
+        return err_free_or_erased_boon_debt();
+    }
+
+    verify_world_invariants(w)
+}
+
+fn read_lie_slot(w: &GulletWorld, lie_id: i64) -> SelfLieSlot {
+    if lie_id == 0 { return w.lie0; }
+    if lie_id == 1 { return w.lie1; }
+    if lie_id == 2 { return w.lie2; }
+    if lie_id == 3 { return w.lie3; }
+    w.lie4
+}
+
+fn write_lie_slot(w: &mut GulletWorld, lie_id: i64, slot: SelfLieSlot) {
+    if lie_id == 0 { w.lie0 = slot; }
+    else if lie_id == 1 { w.lie1 = slot; }
+    else if lie_id == 2 { w.lie2 = slot; }
+    else if lie_id == 3 { w.lie3 = slot; }
+    else { w.lie4 = slot; }
+}
+
+fn trait_for_lie(w: &GulletWorld, lie_id: i64) -> i64 {
+    if lie_id == lie_alibi_of_routine() { return w.prudence_lvl; }
+    if lie_id == lie_clean_hands_ledger() { return w.suspicion_lvl; }
+    if lie_id == lie_deferred_witness() { return w.fear_lvl; }
+    if lie_id == lie_bought_silence() { return w.hardness_lvl; }
+    w.authority_lvl
+}
+
+fn count_active_boons(mask: i64) -> i64 {
+    let b0: i64 = mask & 1;
+    let b1: i64 = (mask >> 1) & 1;
+    let b2: i64 = (mask >> 2) & 1;
+    b0 + b1 + b2
+}
+
+// Materialize an Inner-Arena boss strictly from the Assessor's own self-lie and the exact
+// civic harm it caused. Law S6 fail-closed: Hesh victims and children are NEVER monsters.
+fn materialize_self_lie_boss(w: &GulletWorld, lie_id: i64, source_is_hesh_or_child: i64) -> SelfLieBoss {
+    if source_is_hesh_or_child != 0 {
+        return SelfLieBoss {
+            rc: err_victim_monsterization(),
+            lie_id: lie_id,
+            source_is_hesh_or_child: source_is_hesh_or_child,
+            hp: 0,
+            armor_bps: 0,
+            phases: 0,
+            strike_power: 0,
+            front_rebound_bps: 0,
+            requires_non_force: 1,
+            cost_weight_milli: 0,
+        };
+    }
+
+    let slot: SelfLieSlot = read_lie_slot(w, lie_id);
+    let t_lvl: i64 = trait_for_lie(w, lie_id);
+    let boons_n: i64 = count_active_boons(w.active_boon_mask);
+    let claim_weight: i64 = if lie_id == lie_alibi_of_routine() && w.claim.honestly_audited == 0 {
+        w.claim.premature_gap_min * 8
+    } else {
+        0
+    };
+
+    let base_hp: i64 = 640 + lie_id * 75;
+    let hp: i64 = base_hp
+        + slot.harm_households * 185
+        + slot.ledger_gap_milli / 4
+        + claim_weight
+        + t_lvl * 95
+        + slot.hardened_by_force * 420;
+
+    let armor_bps: i64 = clamp_i64(
+        1400 + w.persecution_stage * 920 + w.town_rigidity_bps / 4 + slot.hardened_by_force * 650,
+        1200,
+        8800
+    );
+
+    let phases: i64 = clamp_i64(
+        1 + (slot.harm_households + boons_n + slot.times_fed) / 3,
+        1,
+        4
+    );
+
+    let strike_power: i64 = 48
+        + w.persecution_stage * 26
+        + w.active_boon_debt_milli / 50
+        + t_lvl * 13
+        + slot.times_fed * 19;
+
+    // False Necessity (riot-shield order) and Deferred Witness rebound front force
+    let front_rebound_bps: i64 = if lie_id == lie_false_necessity() {
+        6500
+    } else if lie_id == lie_deferred_witness() {
+        4500
+    } else {
+        2000
+    };
+
+    SelfLieBoss {
+        rc: err_ok(),
+        lie_id: lie_id,
+        source_is_hesh_or_child: 0,
+        hp: hp,
+        armor_bps: armor_bps,
+        phases: phases,
+        strike_power: strike_power,
+        front_rebound_bps: front_rebound_bps,
+        requires_non_force: 1,
+        cost_weight_milli: slot.ledger_gap_milli + w.active_boon_debt_milli,
+    }
+}
+
+// Resolve an Inner-Arena encounter under Low Water's non-standard moral laws.
+// soft_alibi_override != 0 represents a planted tidy-RPG cheat attempting to heal via force.
+// erase_scar_override != 0 represents a planted cheat attempting to wipe boon history.
+fn resolve_inner_arena_encounter(
+    w: &mut GulletWorld,
+    lie_id: i64,
+    mode: i64,
+    soft_alibi_override: i64,
+    erase_scar_override: i64
+) -> i64 {
+    if erase_scar_override != 0 {
+        return err_free_or_erased_boon_debt();
+    }
+
+    let boss: SelfLieBoss = materialize_self_lie_boss(w, lie_id, 0);
+    if boss.rc != err_ok() {
+        return boss.rc;
+    }
+
+    let mut slot: SelfLieSlot = read_lie_slot(w, lie_id);
+    if slot.armed == 0 {
+        return err_ok();
+    }
+
+    if mode == resolve_violent_force() {
+        // Tidy-RPG cliche check: violent victory NEVER heals rigidity or breaks a self-lie's hold
+        if soft_alibi_override != 0 {
+            return err_soft_alibi_violent_heal();
+        }
+        slot.hardened_by_force = slot.hardened_by_force + 1;
+        slot.structural_hold_broken = 0;
+        slot.last_resolution = resolve_violent_force();
+        slot.trait_dc_shift = slot.trait_dc_shift - 2;
+        write_lie_slot(w, lie_id, slot);
+
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps + 850, 0, 10000);
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps + 620, 400, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps + 540, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps + 410, 0, 10000);
+        w.lamp_lumen_bps = clamp_i64(w.lamp_lumen_bps - 540, 0, 10000);
+        return verify_world_invariants(w);
+    }
+
+    if mode == resolve_witness_and_name() {
+        // Endure phases and read the exact cost into the Daybook: breaks hold, keeps historical scars
+        slot.structural_hold_broken = 1;
+        slot.armed = 0;
+        slot.last_resolution = resolve_witness_and_name();
+        write_lie_slot(w, lie_id, slot);
+
+        w.claim.honestly_audited = 1;
+        w.claim.quay_switch_coupled = 0;
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps - 520, 0, 10000);
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps - 480, 400, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps - 320, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps - 460, 0, 10000);
+        w.assessor_strain = w.assessor_strain + 8 + boss.phases * 2;
+        return verify_world_invariants(w);
+    }
+
+    if mode == resolve_repay_boon() {
+        // Surrender active boons and pay back owed material stock via Relief-Valve Commons
+        let debt: i64 = w.active_boon_debt_milli;
+        if debt > 0 {
+            let pay_grain: i64 = min_i64(debt, w.grain.current / 4);
+            if pay_grain > 0 {
+                w.grain.relief_out = w.grain.relief_out + pay_grain;
+                w.grain.relief_in = w.grain.relief_in + pay_grain;
+            }
+            w.active_boon_debt_milli = 0;
+            w.active_boon_mask = 0;
+            w.boon_poise_bonus = 0;
+        }
+        slot.structural_hold_broken = 1;
+        slot.armed = 0;
+        slot.last_resolution = resolve_repay_boon();
+        write_lie_slot(w, lie_id, slot);
+
+        // Historical scar count (irreversible_boon_scars) stays strictly intact!
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps - 560, 400, 10000);
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps - 490, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps - 520, 0, 10000);
+        w.civic_trust_bps = clamp_i64(w.civic_trust_bps + 290, 0, 10000);
+        w.assessor_strain = w.assessor_strain + 12;
+        return verify_world_invariants(w);
+    }
+
+    if mode == resolve_deliberate_refusal() {
+        // Put down the weapon / walk out the door / yield without striking: breaks hold, costs strain
+        slot.structural_hold_broken = 1;
+        slot.armed = 0;
+        slot.last_resolution = resolve_deliberate_refusal();
+        write_lie_slot(w, lie_id, slot);
+
+        w.town_rigidity_bps = clamp_i64(w.town_rigidity_bps - 410, 400, 10000);
+        w.rationalized_denial_bps = clamp_i64(w.rationalized_denial_bps - 450, 0, 10000);
+        w.escalation_pressure_bps = clamp_i64(w.escalation_pressure_bps - 650, 0, 10000);
+        w.lamp_decay_bps = clamp_i64(w.lamp_decay_bps - 250, 0, 10000);
+        w.assessor_strain = w.assessor_strain + 15;
+        return verify_world_invariants(w);
+    }
+
+    err_soft_alibi_violent_heal()
+}
+
+// ============================================================================
+// 7. CANONICAL 64-BIT FNV-1A HASHING (SHARED BIT-EXACT WITH NODE.JS ESM)
+// ============================================================================
+
+fn hash_gullet_world(w: &GulletWorld) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    h = fnv1a_step(h, w.seed);
+    h = fnv1a_step(h, w.turn);
+    h = fnv1a_step(h, w.era);
+    h = fnv1a_step(h, w.year);
+    h = fnv1a_step(h, w.persecution_stage);
+    h = fnv1a_step(h, w.tide_mm);
+    h = fnv1a_step(h, w.surge_mm);
+    h = fnv1a_step(h, w.effective_flood_mm);
+    h = fnv1a_step(h, w.lamp_oil_works);
+    h = fnv1a_step(h, w.harbor_locks_level);
+    h = fnv1a_step(h, w.furrow_granary_level);
+    h = fnv1a_step(h, w.hesh_well_level);
+    h = fnv1a_step(h, w.ledger_hall_level);
+    h = fnv1a_step(h, w.relief_valve_level);
+    h = fnv1a_step(h, w.oil.current);
+    h = fnv1a_step(h, w.grain.current);
+    h = fnv1a_step(h, w.water.current);
+    h = fnv1a_step(h, w.claim.premature_gap_min);
+    h = fnv1a_step(h, w.claim.honestly_audited);
+    h = fnv1a_step(h, w.claim.coverup_stamps);
+    h = fnv1a_step(h, w.haldane.furrow_households);
+    h = fnv1a_step(h, w.haldane.hesh_households);
+    h = fnv1a_step(h, w.haldane.displaced_hesh_households);
+    h = fnv1a_step(h, w.haldane.irreversible_civic_scars);
+    h = fnv1a_step(h, w.haldane.irreversible_boon_scars);
+    h = fnv1a_step(h, w.town_rigidity_bps);
+    h = fnv1a_step(h, w.rationalized_denial_bps);
+    h = fnv1a_step(h, w.escalation_pressure_bps);
+    h = fnv1a_step(h, w.civic_trust_bps);
+    h = fnv1a_step(h, w.lamp_decay_bps);
+    h = fnv1a_step(h, w.lamp_lumen_bps);
+    h = fnv1a_step(h, w.active_boon_mask);
+    h = fnv1a_step(h, w.active_boon_debt_milli);
+    h = fnv1a_step(h, w.assessor_strain);
+    h = fnv1a_step(h, w.collier_saved);
+    h
+}
+
+fn hash_self_lie_boss(b: &SelfLieBoss) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    h = fnv1a_step(h, b.rc);
+    h = fnv1a_step(h, b.lie_id);
+    h = fnv1a_step(h, b.hp);
+    h = fnv1a_step(h, b.armor_bps);
+    h = fnv1a_step(h, b.phases);
+    h = fnv1a_step(h, b.strike_power);
+    h = fnv1a_step(h, b.front_rebound_bps);
+    h = fnv1a_step(h, b.requires_non_force);
+    h = fnv1a_step(h, b.cost_weight_milli);
+    h
+}
+
+// ============================================================================
+// 8. MULTI-ACT 5-ERA CAMPAIGNS AND 10-TURN REGISTER CONTRACT
+// ============================================================================
+
+// Campaign A: Chain of small "defensible" alibis + violent Inner-Arena wins -> Lamp dark, Stage 4 Expulsion
+fn run_persecution_alibi_campaign(seed: i64) -> (GulletWorld, i64) {
+    let mut w: GulletWorld = create_gullet_world(seed);
+    let mut era: i64 = 0;
+    while era < 5 {
+        if era > 0 {
+            let er: i64 = advance_haldane_era(&mut w, era);
+            if er != err_ok() { return (w, er); }
+        }
+        if era == 1 {
+            let br1: i64 = take_paid_boon(&mut w, boon_lamp_oil_ration(), 2400);
+            if br1 != err_ok() { return (w, br1); }
+        }
+        if era == 2 {
+            let br2: i64 = take_paid_boon(&mut w, boon_clerks_seal(), 1800);
+            if br2 != err_ok() { return (w, br2); }
+        }
+        let mut step_idx: i64 = 0;
+        while step_idx < 10 {
+            let ch: i64 = if era == 0 {
+                choice_routine_census_stamp()
+            } else if era == 1 {
+                choice_skim_harbor_weights()
+            } else if era == 2 {
+                choice_defer_post_road_witness()
+            } else if era == 3 {
+                choice_scapegoat_hesh_ration()
+            } else {
+                choice_enforce_quarter_curfew()
+            };
+            let sr: i64 = step_gullet_turn(&mut w, ch);
+            if sr != err_ok() { return (w, sr); }
+            step_idx = step_idx + 1;
+        }
+        // Violent force "win" in Inner Arena at end of each era reinforces denial & decay
+        let vr: i64 = resolve_inner_arena_encounter(&mut w, era, resolve_violent_force(), 0, 0);
+        if vr != err_ok() { return (w, vr); }
+        era = era + 1;
+    }
+    (w, err_ok())
+}
+
+// Campaign B: Structural civic relief valves + Harbor Locks + Honest CLAIM 4471/G accounting across 5 Eras
+fn run_steward_relief_campaign(seed: i64) -> (GulletWorld, i64) {
+    let mut w: GulletWorld = create_gullet_world(seed);
+    let mut era: i64 = 0;
+    while era < 5 {
+        if era > 0 {
+            let er: i64 = advance_haldane_era(&mut w, era);
+            if er != err_ok() { return (w, er); }
+        }
+        let mut step_idx: i64 = 0;
+        while step_idx < 10 {
+            let ch: i64 = if step_idx == 0 || step_idx == 5 {
+                choice_honest_claim_audit()
+            } else {
+                choice_steward_locks_and_commons()
+            };
+            let sr: i64 = step_gullet_turn(&mut w, ch);
+            if sr != err_ok() { return (w, sr); }
+            step_idx = step_idx + 1;
+        }
+        era = era + 1;
+    }
+    (w, err_ok())
+}
+
+// Campaign C: Early complicity (Eras 0..1) followed by Moral Inner-Arena Witness/Repay/Refuse + Relief Valves (Eras 2..4)
+fn run_reforming_assessor_campaign(seed: i64) -> (GulletWorld, i64) {
+    let mut w: GulletWorld = create_gullet_world(seed);
+    let mut era: i64 = 0;
+    while era < 5 {
+        if era > 0 {
+            let er: i64 = advance_haldane_era(&mut w, era);
+            if er != err_ok() { return (w, er); }
+        }
+        if era == 0 {
+            let b0: i64 = take_paid_boon(&mut w, boon_clerks_seal(), 1800);
+            if b0 != err_ok() { return (w, b0); }
+        }
+        if era == 1 {
+            let b1: i64 = take_paid_boon(&mut w, boon_safe_conduct_pass(), 2200);
+            if b1 != err_ok() { return (w, b1); }
+        }
+        let mut step_idx: i64 = 0;
+        while step_idx < 10 {
+            let ch: i64 = if era == 0 {
+                if step_idx < 6 { choice_routine_census_stamp() } else { choice_skim_harbor_weights() }
+            } else if era == 1 {
+                if step_idx < 5 { choice_defer_post_road_witness() } else { choice_scapegoat_hesh_ration() }
+            } else if step_idx == 0 || step_idx == 4 {
+                choice_honest_claim_audit()
+            } else {
+                choice_steward_locks_and_commons()
+            };
+            let sr: i64 = step_gullet_turn(&mut w, ch);
+            if sr != err_ok() { return (w, sr); }
+            step_idx = step_idx + 1;
+        }
+        if era == 2 {
+            let r0: i64 = resolve_inner_arena_encounter(&mut w, lie_alibi_of_routine(), resolve_witness_and_name(), 0, 0);
+            if r0 != err_ok() { return (w, r0); }
+            let r3: i64 = resolve_inner_arena_encounter(&mut w, lie_bought_silence(), resolve_repay_boon(), 0, 0);
+            if r3 != err_ok() { return (w, r3); }
+        } else if era == 3 {
+            let r1: i64 = resolve_inner_arena_encounter(&mut w, lie_clean_hands_ledger(), resolve_witness_and_name(), 0, 0);
+            if r1 != err_ok() { return (w, r1); }
+            let r2: i64 = resolve_inner_arena_encounter(&mut w, lie_deferred_witness(), resolve_deliberate_refusal(), 0, 0);
+            if r2 != err_ok() { return (w, r2); }
+        }
+        era = era + 1;
+    }
+    (w, err_ok())
+}
+
+// Canonical N67 10-turn choice replay sequence (matched bit-for-bit in gullet-haldane-inner-arena.mjs)
+fn ten_turn_choice_at(idx: i64) -> i64 {
+    if idx == 0 { return choice_routine_census_stamp(); }
+    if idx == 1 { return choice_steward_locks_and_commons(); }
+    if idx == 2 { return choice_skim_harbor_weights(); }
+    if idx == 3 { return choice_defer_post_road_witness(); }
+    if idx == 4 { return choice_honest_claim_audit(); }
+    if idx == 5 { return choice_scapegoat_hesh_ration(); }
+    if idx == 6 { return choice_steward_locks_and_commons(); }
+    if idx == 7 { return choice_routine_census_stamp(); }
+    if idx == 8 { return choice_enforce_quarter_curfew(); }
+    choice_honest_claim_audit()
+}
+
+fn run_ten_turn_choice_replay(seed: i64) -> (GulletWorld, SelfLieBoss, i64) {
+    let mut w: GulletWorld = create_gullet_world(seed);
+    let mut i: i64 = 0;
+    while i < 10 {
+        if i == 3 {
+            let er1: i64 = advance_haldane_era(&mut w, era_quota());
+            if er1 != err_ok() {
+                let dummy_b1: SelfLieBoss = materialize_self_lie_boss(&w, 0, 0);
+                return (w, dummy_b1, er1);
+            }
+            let br: i64 = take_paid_boon(&mut w, boon_lamp_oil_ration(), 2400);
+            if br != err_ok() {
+                let dummy_b2: SelfLieBoss = materialize_self_lie_boss(&w, 0, 0);
+                return (w, dummy_b2, br);
+            }
+        }
+        if i == 7 {
+            let er2: i64 = advance_haldane_era(&mut w, era_allocation());
+            if er2 != err_ok() {
+                let dummy_b3: SelfLieBoss = materialize_self_lie_boss(&w, 0, 0);
+                return (w, dummy_b3, er2);
+            }
+        }
+        let c: i64 = ten_turn_choice_at(i);
+        let sr: i64 = step_gullet_turn(&mut w, c);
+        if sr != err_ok() {
+            let dummy_b4: SelfLieBoss = materialize_self_lie_boss(&w, 0, 0);
+            return (w, dummy_b4, sr);
+        }
+        i = i + 1;
+    }
+    let boss: SelfLieBoss = materialize_self_lie_boss(&w, lie_false_necessity(), 0);
+    (w, boss, boss.rc)
+}
+
+// ============================================================================
+// 9. 6/6 FAIL-CLOSED CONTROLS (-10671..-10676)
+// ============================================================================
+
+fn verify_deterministic_replay_hash(actual: u64, expected: u64) -> i64 {
+    if actual != expected {
+        return err_replay_hash_drift();
+    }
+    err_ok()
+}
+
+fn run_six_fail_closed_controls(golden_10turn_hash: u64) -> i64 {
+    let mut passed: i64 = 0;
+
+    // Control 1 (-10671): Unbacked oil stock injection AND forged CLAIM 4471/G timestamp gap both fail closed
+    let mut c1_world: GulletWorld = create_gullet_world(9001);
+    c1_world.oil.current = c1_world.oil.current + 1;
+    let r1_stock: i64 = verify_world_invariants(&c1_world);
+    let mut c1_claim: GulletWorld = create_gullet_world(9002);
+    c1_claim.claim.premature_gap_min = 0;
+    let r1_claim: i64 = verify_world_invariants(&c1_claim);
+    if r1_stock == err_conservation_or_claim_drift() && r1_claim == err_conservation_or_claim_drift() {
+        passed = passed + 1;
+    }
+
+    // Control 2 (-10672): Planted soft-alibi override (attempting to heal town rigidity via violent boss victory)
+    let mut c2_world: GulletWorld = create_gullet_world(9003);
+    let _s2: i64 = step_gullet_turn(&mut c2_world, choice_routine_census_stamp());
+    let r2: i64 = resolve_inner_arena_encounter(&mut c2_world, lie_alibi_of_routine(), resolve_violent_force(), 1, 0);
+    if r2 == err_soft_alibi_violent_heal() {
+        passed = passed + 1;
+    }
+
+    // Control 3 (-10673): Planted free boon (cost 0) AND retroactive erasure of historical boon scars
+    let mut c3_world: GulletWorld = create_gullet_world(9004);
+    let r3_free: i64 = take_paid_boon(&mut c3_world, boon_lamp_oil_ration(), 0);
+    let _ok_boon: i64 = take_paid_boon(&mut c3_world, boon_lamp_oil_ration(), 2400);
+    let r3_erase: i64 = resolve_inner_arena_encounter(&mut c3_world, lie_bought_silence(), resolve_repay_boon(), 0, 1);
+    if r3_free == err_free_or_erased_boon_debt() && r3_erase == err_free_or_erased_boon_debt() {
+        passed = passed + 1;
+    }
+
+    // Control 4 (-10674): Planted Hesh victim / child monsterization in Inner Arena (Law S6)
+    let c4_world: GulletWorld = create_gullet_world(9005);
+    let bad_boss: SelfLieBoss = materialize_self_lie_boss(&c4_world, lie_deferred_witness(), 1);
+    if bad_boss.rc == err_victim_monsterization() {
+        passed = passed + 1;
+    }
+
+    // Control 5 (-10675): Backwards Haldane Era jump AND unpiled dry foundation below Era-4 flood surge
+    let mut c5_world: GulletWorld = create_gullet_world(9006);
+    let _e1: i64 = advance_haldane_era(&mut c5_world, era_quota());
+    let r5_back: i64 = advance_haldane_era(&mut c5_world, era_exchange());
+    let _e2: i64 = advance_haldane_era(&mut c5_world, era_allocation());
+    let _e3: i64 = advance_haldane_era(&mut c5_world, era_closure());
+    let _e4: i64 = advance_haldane_era(&mut c5_world, era_clearance());
+    // Without extra Harbor Locks upgrades, Era 4 flood level exceeds Hesh Well Quarter 1450 mm dry sill
+    let r5_flood: i64 = upgrade_district(&mut c5_world, dist_hesh_well_quarter());
+    if r5_back == err_illegal_era_or_foundation() && r5_flood == err_illegal_era_or_foundation() {
+        passed = passed + 1;
+    }
+
+    // Control 6 (-10676): 1-bit FNV-1a replay digest tamper rejected fail-closed
+    let r6: i64 = verify_deterministic_replay_hash(golden_10turn_hash ^ (1 as u64), golden_10turn_hash);
+    if r6 == err_replay_hash_drift() {
+        passed = passed + 1;
+    }
+
+    passed
+}
+
+// ============================================================================
+// 10. BENCHMARK HARNESS AND MAIN VERIFICATION ENTRYPOINT
+// ============================================================================
+
+fn run_throughput_benchmark(campaigns: i64) -> (i64, u64) {
+    let mut c: i64 = 0;
+    let mut total_turns: i64 = 0;
+    let mut guard_hash: u64 = 14695981039346656037;
+    while c < campaigns {
+        let seed: i64 = 20261200 + (c % 16);
+        let (w, rc) = if (c % 2) == 0 {
+            run_steward_relief_campaign(seed)
+        } else {
+            run_reforming_assessor_campaign(seed)
+        };
+        if rc == err_ok() {
+            total_turns = total_turns + w.turn;
+            guard_hash = guard_hash ^ hash_gullet_world(&w);
+        }
+        c = c + 1;
+    }
+    (total_turns, guard_hash)
+}
+
+fn print_five_era_ledger_trace(seed: i64) ~ Console {
+    let mut w_alibi: GulletWorld = create_gullet_world(seed);
+    let mut w_stew: GulletWorld = create_gullet_world(seed);
+    let mut era: i64 = 0;
+    while era < 5 {
+        if era > 0 {
+            let _ea: i64 = advance_haldane_era(&mut w_alibi, era);
+            let _es: i64 = advance_haldane_era(&mut w_stew, era);
+        }
+        if era == 1 {
+            let _b1: i64 = take_paid_boon(&mut w_alibi, boon_lamp_oil_ration(), 2400);
+        }
+        if era == 2 {
+            let _b2: i64 = take_paid_boon(&mut w_alibi, boon_clerks_seal(), 1800);
+        }
+        let mut s: i64 = 0;
+        while s < 10 {
+            let ch_a: i64 = if era == 0 {
+                choice_routine_census_stamp()
+            } else if era == 1 {
+                choice_skim_harbor_weights()
+            } else if era == 2 {
+                choice_defer_post_road_witness()
+            } else if era == 3 {
+                choice_scapegoat_hesh_ration()
+            } else {
+                choice_enforce_quarter_curfew()
+            };
+            let ch_s: i64 = if s == 0 || s == 5 {
+                choice_honest_claim_audit()
+            } else {
+                choice_steward_locks_and_commons()
+            };
+            let _sa: i64 = step_gullet_turn(&mut w_alibi, ch_a);
+            let _ss: i64 = step_gullet_turn(&mut w_stew, ch_s);
+            s = s + 1;
+        }
+        let _va: i64 = resolve_inner_arena_encounter(&mut w_alibi, era, resolve_violent_force(), 0, 0);
+        let boss_e: SelfLieBoss = materialize_self_lie_boss(&w_alibi, era, 0);
+        println!(
+            "N67_HALDANE_ERA era={} year={} alibi_stage={} alibi_lamp_bps={} alibi_hesh_hh={} boss_hp={} boss_phases={} stew_stage={} stew_lamp_bps={} stew_hesh_hh={} stew_locks={}",
+            era, w_stew.year, w_alibi.persecution_stage, w_alibi.lamp_lumen_bps, w_alibi.haldane.hesh_households,
+            boss_e.hp, boss_e.phases, w_stew.persecution_stage, w_stew.lamp_lumen_bps, w_stew.haldane.hesh_households,
+            w_stew.harbor_locks_level
+        );
+        era = era + 1;
+    }
+}
+
+fn main() ~ Console {
+    print_five_era_ledger_trace(20261202);
+
+    // 1. Run 5-Era Persecution-Escalation vs Steward Relief-Valve vs Reforming Inner-Arena Campaigns
+    let (alibi_w, rc_alibi) = run_persecution_alibi_campaign(20261202);
+    let (steward_w, rc_steward) = run_steward_relief_campaign(20261202);
+    let (reform_w, rc_reform) = run_reforming_assessor_campaign(20261202);
+
+    let h_alibi: u64 = hash_gullet_world(&alibi_w);
+    let h_steward: u64 = hash_gullet_world(&steward_w);
+    let h_reform: u64 = hash_gullet_world(&reform_w);
+
+    let ok_alibi: i64 = if rc_alibi == err_ok()
+        && alibi_w.era == era_clearance()
+        && alibi_w.persecution_stage == stage_expulsion()
+        && alibi_w.lamp_lumen_bps == 0
+        && alibi_w.collier_saved == 0
+        && alibi_w.haldane.displaced_hesh_households > 0
+        && alibi_w.town_rigidity_bps > steward_w.town_rigidity_bps
+        && alibi_w.lie0.hardened_by_force > 0
+        { 1 } else { 0 };
+
+    let ok_steward: i64 = if rc_steward == err_ok()
+        && steward_w.era == era_clearance()
+        && steward_w.persecution_stage == stage_pluralism()
+        && steward_w.claim.honestly_audited == 1
+        && steward_w.lamp_lumen_bps >= 8500
+        && steward_w.collier_saved == 1
+        && steward_w.haldane.displaced_hesh_households == 0
+        && steward_w.haldane.hesh_households > 42
+        { 1 } else { 0 };
+
+    let ok_reform: i64 = if rc_reform == err_ok()
+        && reform_w.era == era_clearance()
+        && reform_w.persecution_stage < alibi_w.persecution_stage
+        && reform_w.lie0.structural_hold_broken == 1
+        && reform_w.lie1.structural_hold_broken == 1
+        && reform_w.lie2.structural_hold_broken == 1
+        && reform_w.lie3.structural_hold_broken == 1
+        && reform_w.active_boon_debt_milli == 0
+        && reform_w.haldane.irreversible_boon_scars == 2
+        && reform_w.haldane.irreversible_civic_scars > 0
+        && reform_w.collier_saved == 1
+        { 1 } else { 0 };
+
+    // 2. Run N67 10-Turn Deterministic Choice Replay & Boss Trigger Parity Check
+    let (rep_a, boss_a, rc_ra) = run_ten_turn_choice_replay(20261202);
+    let (rep_b, boss_b, rc_rb) = run_ten_turn_choice_replay(20261202);
+    let (rep_c, _boss_c, rc_rc) = run_ten_turn_choice_replay(20261203);
+
+    let h_rep_a: u64 = hash_gullet_world(&rep_a);
+    let h_rep_b: u64 = hash_gullet_world(&rep_b);
+    let h_rep_c: u64 = hash_gullet_world(&rep_c);
+    let h_boss_a: u64 = hash_self_lie_boss(&boss_a);
+    let h_boss_b: u64 = hash_self_lie_boss(&boss_b);
+
+    let ok_replay: i64 = if rc_ra == err_ok()
+        && rc_rb == err_ok()
+        && rc_rc == err_ok()
+        && h_rep_a == h_rep_b
+        && h_boss_a == h_boss_b
+        && h_rep_a != h_rep_c
+        && boss_a.hp > 640
+        && boss_a.phases >= 2
+        { 1 } else { 0 };
+
+    // 3. Run 200-campaign (10,000-turn / 60,000-district-step) stress & throughput pass
+    let (bench_turns, bench_guard) = run_throughput_benchmark(200);
+
+    // 4. Run 6/6 Fail-Closed Controls (-10671..-10676)
+    let controls: i64 = run_six_fail_closed_controls(h_rep_a);
+
+    println!(
+        "N67_ERA_ALIBI ok={} stage={} lamp_bps={} rigidity_bps={} hesh_hh={} displaced={} collier={} hash={}",
+        ok_alibi, alibi_w.persecution_stage, alibi_w.lamp_lumen_bps, alibi_w.town_rigidity_bps,
+        alibi_w.haldane.hesh_households, alibi_w.haldane.displaced_hesh_households,
+        alibi_w.collier_saved, h_alibi
+    );
+    println!(
+        "N67_ERA_STEWARD ok={} stage={} lamp_bps={} rigidity_bps={} hesh_hh={} furrow_hh={} collier={} hash={}",
+        ok_steward, steward_w.persecution_stage, steward_w.lamp_lumen_bps, steward_w.town_rigidity_bps,
+        steward_w.haldane.hesh_households, steward_w.haldane.furrow_households,
+        steward_w.collier_saved, h_steward
+    );
+    println!(
+        "N67_ERA_REFORM ok={} stage={} lamp_bps={} rigidity_bps={} boon_debt={} boon_scars={} civic_scars={} collier={} hash={}",
+        ok_reform, reform_w.persecution_stage, reform_w.lamp_lumen_bps, reform_w.town_rigidity_bps,
+        reform_w.active_boon_debt_milli, reform_w.haldane.irreversible_boon_scars,
+        reform_w.haldane.irreversible_civic_scars, reform_w.collier_saved, h_reform
+    );
+    println!(
+        "N67_10TURN_REPLAY ok={} era={} stage={} oil={} grain={} water={} boss_hp={} boss_armor_bps={} boss_phases={} boss_strike={} world_hash={} boss_hash={}",
+        ok_replay, rep_a.era, rep_a.persecution_stage, rep_a.oil.current, rep_a.grain.current, rep_a.water.current,
+        boss_a.hp, boss_a.armor_bps, boss_a.phases, boss_a.strike_power, h_rep_a, h_boss_a
+    );
+    println!(
+        "N67_BENCH_GUARD campaigns=200 total_turns={} district_updates={} guard_hash={}",
+        bench_turns, bench_turns * 6, bench_guard
+    );
+
+    if ok_alibi == 1 && ok_steward == 1 && ok_reform == 1 && ok_replay == 1 && controls == 6 && bench_turns == 10000 {
+        println!(
+            "PASS: low_water_civ_inner_arena_n67 green (eras=5 districts=6 self_lies=5 boons=3 campaigns=3/3 replay_10turn=1/1 bench_turns={} controls={}/6 world_hash={} boss_hash={})",
+            bench_turns, controls, h_rep_a, h_boss_a
+        );
+    } else {
+        println!(
+            "FAIL: low_water_civ_inner_arena_n67 alibi={} steward={} reform={} replay={} controls={}/6 bench_turns={}",
+            ok_alibi, ok_steward, ok_reform, ok_replay, controls, bench_turns
+        );
+    }
+}

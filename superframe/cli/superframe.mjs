@@ -2,6 +2,7 @@
 // superframe: the command line. Every command is also a JSON tool (superframe tools), so a person and an agent drive
 // the same nodes with the same parameters.
 //
+//   superframe --version                        print Superframe CLI version (2.1.0)
 //   superframe list [--json]                    every node, its ports and lane
 //   superframe show <node>                      one node: ports, parameters with ranges and units, cost
 //   superframe try <node> [out-base] [--size N] run one node alone, fed by default sources
@@ -38,6 +39,7 @@ const pos = argv.filter((a, i) => !a.startsWith('--') && !(i > 0 && argv[i - 1].
 
 async function main() {
   switch (cmd) {
+    case 'version': case '--version': case '-V': return console.log(`superframe ${JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version}`);
     case 'list': {
       const rows = techniques().map(n => ({ id: n.id, lane: n.lane, in: Object.entries(n.inputs).map(([k, s]) => `${k}:${s.type}${s.optional ? '?' : ''}`).join(' '), out: Object.entries(n.outputs).map(([k, t]) => `${k}:${t}`).join(' ') }));
       if (argv.includes('--json')) return console.log(JSON.stringify(rows, null, 1));

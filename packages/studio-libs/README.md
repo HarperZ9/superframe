@@ -5,7 +5,7 @@
 > Shared Studio primitives for nD rendering, perception readouts, MCP, and measurement.
 
 studio-libs is a local collection of zero-dependency libraries that feed the
-Project Telos Studio work: n-dimensional rendering, layered perception readouts,
+The Playground (Superframe) Studio libraries: n-dimensional rendering, layered perception readouts,
 and a native MCP server for perceive/render/measure loops with receipt-backed
 measurement boundaries.
 
@@ -46,11 +46,11 @@ The repository and all five packages (render-nd, render-sound, sense-core, studi
 
 Zero-dependency perception + nD rendering libraries, and a native MCP organ that exposes them.
 
-- **render-nd** — isomorphic nD geometry/rotation/projection + raster (node) and WebGL (browser) backends.
-- **sense-core** — the lossless layered perception readout (criterion-parity with the live web Studio's eye).
-- **studio-perception-mcp** — a Node-stdlib MCP server: perceive · render · measure + a live resource.
+- **render-nd**: isomorphic nD geometry/rotation/projection + raster (node) and WebGL (browser) backends.
+- **sense-core**: the lossless layered perception readout (criterion-parity with the live web Studio's eye).
+- **studio-perception-mcp**: a Node-stdlib MCP server: perceive · render · measure + a live resource.
 
-**Honest boundary:** native, lossless, persistent, near-ambient perception — NOT weights-level ambient.
+**Honest boundary:** native, lossless, persistent, near-ambient perception: NOT weights-level ambient.
 When a tool fires is the client's decision, not the server's.
 
 ## For developers

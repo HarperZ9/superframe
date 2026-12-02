@@ -1,6 +1,6 @@
 # The Playground (Superframe)
 
-> Deterministic multi-medium creative, rendering, optics, audio DSP, and physical-AI simulation engine (`v0.3.0`). Open-source under the OSI-approved `MIT` License.
+> Deterministic multi-medium creative, rendering, optics, audio DSP, and physical-AI simulation engine (`v2.1.0`). Open-source under the OSI-approved `MIT` License.
 
 - Live WebGPU Studio: https://harperz9.github.io/playground/
 - Repository: https://github.com/HarperZ9/superframe
@@ -23,7 +23,7 @@
 - Generate from recipe: `node superframe/cli/superframe.mjs make`
 - Run test suite: `npm test`
 - Run package tests: `npm run test:packages`
-- Run audio DSP tests: `node --test packages/studio-libs/render-sound/test/*.test.mjs`
+- Run audio DSP tests: `node test packages/studio-libs/render-sound/test/*.test.mjs`
 - Run Low Water game tests: `npm run test:games`
 
 ## Core Files

@@ -1,6 +1,6 @@
 # rooms
 
-Experimental rendering and bench physics you can look through and measure: lens shapes, optical trains, curved-light worlds, wave optics and sourced material data, with known-answer tests and a CPU reference.
+Deterministic optical and physical bench rendering you can look through and measure: lens shapes, optical trains, curved-light worlds, wave optics and sourced material data, with known-answer tests and a CPU reference.
 
 ```
 node --test "packages/rooms/tests/*.test.mjs"
