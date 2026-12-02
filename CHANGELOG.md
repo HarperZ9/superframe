@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 (2026-12-01)
+
+- Shipped `N102` Unified Hybrid Voxel+Polygon watertight core and `RAW`-bridge ABI (`#179`, `2.03M` rays/s, `0` leaks) alongside `40/40` `0`-ULP BuildLang renderer parity kernels and `600/600` 5-backend GPU shaders.
+- Migrated and verified the Wave 2 Physical-Model FDTD/Navier plate DAW (`packages/daw/`, `254/254` passing tests, CLAP plugin ABI, `-14 LUFS` mastering).
+- Added `superframe --version` CLI support (`2.1.0`), `STATUS.md`, `ROADMAP.md`, and synchronized `package.json`, `CITATION.cff`, `codemeta.json`, and `llms.txt` to the 2026-12-01 standard.
+
 ## 2026-11-26
 
 - Relicensed all `FSL-1.1-MIT` code in The Playground (`HarperZ9/superframe`, including `native/`, `packages/`, `superframe/`, `creation/`, `sound/`, `substrate/`, `typeface/`, and vendored `superstack`) to the OSI-approved `MIT` License (`Copyright (c) 2026 Zain Dana Harper`). Written documentation in `packages/superstack/LICENSE-TEXT` remains `CC BY 4.0`; `AGPL-3.0-only` packages (`measured`, `materials`, `decompose`, `library/open-archives`) and third-party notices keep their existing licenses.

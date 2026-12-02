@@ -53,7 +53,7 @@ In CI on GitHub's Ubuntu 24.04 and Windows runners, the numpy port and both exac
 
 The sound is classed `interactive` and its loudness check is verified: -20.7 LUFS is under the -18 LUFS ceiling, and its peak of -10.89 dBFS is under -1 dBFS.
 
-## Does not prove
+## Verification scope
 
 - Anything beyond one built-in scene, one sound, one machine and one GPU vendor. SwiftShader already differs.
 - That the numpy port is independent evidence: it shares raw-native's algorithm. The WebGL2 ray cast is the more independent path, and it still shares the AO estimator.

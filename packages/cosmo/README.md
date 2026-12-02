@@ -128,7 +128,7 @@ The CUDA pair kernel is our own CUDA C. It is compiled at run time by the nvrtc 
 | Check (tests/test_p3m.py) | Result | Planted wrong input |
 |---|---|---|
 | Two-body force, mesh plus pair, against Ewald, 64^3 mesh, rms by separation | 0.003 / 0.10 / 0.55 / 1.3 / 0.9 / 0.23 / 0.06 percent at 0-0.5 / 0.5-1 / 1-2 / 2-4 / 4-8 / 8-16 / 16+ cells; largest single error 2.7 percent | pair side with r_s 30 percent too large: 19 percent rms at 2-4 cells |
-| Layzer-Irvine: a(K + W) plus the integral of K da stays constant, 16^3 particles, z = 19 to 0, 160 steps | largest drift 1.9 percent of a W (24^3 prototype: 1.1 percent with 240 steps, 3.2 percent with 120) | dynamics without the pair force, energy with it: 37 percent |
+| Layzer-Irvine: a(K + W) plus the integral of K da stays constant, 16^3 particles, z = 19 to 0, 160 steps | largest drift 1.9 percent of a W (24^3 grid check: 1.1 percent with 240 steps, 3.2 percent with 120) | dynamics without the pair force, energy with it: 37 percent |
 | Pair sum antisymmetry, 3000 particles | net force under 1e-13 of the summed magnitudes | |
 | CUDA kernel against the CPU sum, clumped particles | 6.5e-6 relative (float32); two calls bitwise equal | |
 
