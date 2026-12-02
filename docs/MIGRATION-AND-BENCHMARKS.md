@@ -1,20 +1,20 @@
-# Domain Migration Playbooks & Verified Peer-Comparison Benchmarks
+# Domain Migration Playbooks and Verified Peer-Comparison Benchmarks
 
-**The Playground (`Superframe 2.0+`)** and **BuildLang 2.0.0 (`GAPS=0`)** replace fragmented rendering wrappers, multi-gigabyte mesh/texture bloat, variable-timestep simulation drift, and static WAV sample libraries with deterministic, equation-governed kernels backed by cryptographic SHA-256 receipts.
+**The Playground (`Superframe v2.1.0`)** and **BuildLang v2.1.0 (`0` open language gaps, `117` certified omniverse kernels)** replace fragmented rendering wrappers, multi-gigabyte mesh and texture bloat, variable-timestep simulation drift, and static WAV sample libraries with deterministic, equation-governed kernels backed by cryptographic SHA-256 receipts.
 
 Every speedup, compression ratio, and parity hash in this document comes from committed source modules, pinned known-answer tests, and planted fail-closed negative controls measured on a single reference workstation (**Intel Core i7-13700KF, 24 threads, NVIDIA RTX 4090 24 GB VRAM, Windows 11**).
 
 
 
-## 1. Migrating from Unity / Unreal / Black-Box Renderers to `Superframe 2.0+` + `N102` + `N99`
+## 1. Migrating from Unity, Unreal, and Black-Box Renderers to `Superframe v2.1.0`, `N102`, and `N99`
 
 ### Why Studios Hit a Wall in Black-Box Engines
 
 Conventional commercial pipelines split terrain/voxels and polygon meshes across incompatible depth paths (causing seam cracks and interpenetration), burn tens of gigabytes of VRAM on uncompressed or BC7 4K PBR stacks and dense foliage LOD chains, tie physics to frame rate unless heavily patched, and lock shaders inside single-vendor graphs with zero mathematical equivalence proof between CPU logic and GPU pixels.
 
-### Concept & Subsystem Mapping
+### Concept and Subsystem Mapping
 
-| Unity / Unreal Concept | Superframe 2.0+ & BuildLang 2.0.0 Replacement | Key File / Contract |
+| Unity and Unreal Concept | Superframe v2.1.0 and BuildLang v2.1.0 Replacement | Key File or Contract |
 | :- | :- | :- |
 | Split Voxel Plugin + StaticMesh BVH | **`N102` Unified Hybrid Voxel + Polygon Core** (`0` seam leaks, watertight Q16.16) | `native/bld/hybrid_voxel_polygon_core.bld` |
 | Engine-to-Plugin C++ Marshaling | **`RawBridge` 240-byte `#[repr(C)]` Interop ABI** (`magic = 0x52415732`) | `RawBridgeFrameDesc` .. `RawBridgeVoxelBrickDesc` |
@@ -37,7 +37,7 @@ Instead of compositing separate voxel and triangle passes with brittle depth-bia
 - `RawBridgeImpostorDesc` (`32 B`): `N99` active instance count, strip count (`8`), `bytes_per_view` (`8`), atlas resolution, and LOD switch threshold.
 - `RawBridgeVoxelBrickDesc` (`32 B`): SVO root octant mask, brick dimensions, voxel size, conservative clearance epsilon, and seam-weld margin.
 
-`N102` marches hierarchical SVO bricks with empty-octant skipping alongside a 2-level AABB BVH with watertight Q16.16 Moller-Trumbore / Plucker shared-edge tests, resolving pixels in a single zero-clipping depth pass at **`2,035,659` rays/s** in BuildLang 2.0.0 (**`79.3x` faster than Python**), passing `spirv-val` Vulkan 1.0 validation (`hybrid_voxel_polygon_core_shaders.bld`), and enforcing **6/6 fail-closed controls**:
+`N102` marches hierarchical SVO bricks with empty-octant skipping alongside a 2-level AABB BVH with watertight Q16.16 Moller-Trumbore and Plucker shared-edge tests, resolving pixels in a single zero-clipping depth pass at **`2,035,659` rays/s** in BuildLang v2.1.0 (**`79.3x` faster than Python**), passing `spirv-val` Vulkan 1.0 validation (`hybrid_voxel_polygon_core_shaders.bld`), and enforcing **6/6 fail-closed controls**:
 - `-1021`: mesh-voxel interpenetration violation caught.
 - `-1022`: cracked non-watertight shared triangle edge caught.
 - `-1023`: out-of-bounds SVO brick index caught.
@@ -51,13 +51,13 @@ Traditional octahedral impostors paste textures onto full unit quads, flooding G
 
 - **Geometry Footprint Collapse:** `8 B/view` vs a `128 KB` LOD0 mesh = **`16,384x` memory reduction**.
 - **Overdraw Elimination:** Collapses empty silhouette regions before fragment shading, cutting shaded pixels by **`70.17%`** while guaranteeing conservative silhouette containment (fail-closed control `-995`).
-- **Throughput & `0`-ULP Cross-Language Determinism:** Executes **`44.85x` faster than C Naive Alpha-Clip Quad** and **`172.23x` faster than Python 8-strip**, pinning the exact 64-bit FNV-1a hash **`8239835575043212461`** with `0`-ULP divergence across BuildLang 2.0.0, C, Rust, and Python.
+- **Throughput and `0`-ULP Cross-Language Determinism:** Executes **`44.85x` faster than C Naive Alpha-Clip Quad** and **`172.23x` faster than Python 8-strip**, pinning the exact 64-bit FNV-1a hash **`8239835575043212461`** with `0`-ULP divergence across BuildLang v2.1.0, C, Rust, and Python.
 
 #### Step 3: Cut 4K PBR Texture VRAM by `83.33%` with `OPT-052` `BuildLang-NTC610`
 
 Replace `64.00 MiB` BC7 (`170.67 MiB` uncompressed RGBA8) 4K material sets (albedo, normal, roughness, metallic, AO, height) with `packages/world/bld/ntc610_decoder.bld`: a multi-resolution latent grid plus inline `16 -> 16 -> 8` MLP decoder occupying **`10.6675 MiB`** (`5.9995x` smaller than BC7, **`-83.33%` VRAM**), reconstructing 4K PBR plates at **`38.32` to `48.93 dB` PSNR** (`SSIM >= 0.9948`) with 3/3 fail-closed controls on quantization scale, unit-normal bounds, and UV range.
 
-#### Step 4: Port C++ / HLSL / GLSL / WGSL Modules to BuildLang 2.0.0 (`40/40` `0`-ULP Parity)
+#### Step 4: Port C++, HLSL, GLSL, and WGSL Modules to BuildLang v2.1.0 (`40/40` `0`-ULP Parity)
 
 Use `buildc port` (from `HarperZ9/buildlang`) and `native/bld/kit.bld` to migrate C++ and shader passes one module at a time:
 1. Record the C++23 golden FNV-1a buffer digest in `native/tests/`.
@@ -67,15 +67,15 @@ Use `buildc port` (from `HarperZ9/buildlang`) and `native/bld/kit.bld` to migrat
 
 
 
-## 2. Migrating from Legacy ENB / Community Shaders / D3D11 Wrapper Silos to `RAW DX12 v7.0+`
+## 2. Migrating from Legacy ENB, Community Shaders, and D3D11 Wrapper Silos to `RAW DX12 v7.1.0`
 
 ### Why Legacy Modding Wrappers Stall
 
 Skyrim SE and Creation Engine graphics wrappers built as closed D3D11 post-present hooks suffer single-core draw-call bottlenecks, lack hardware ray-tracing acceleration structures (`BLAS`/`TLAS`), silently break across executable updates (`1.5.97` vs `1.6.1170` vs GOG), and force full game restarts on shader edits or trap shader math inside unverified binary blobs.
 
-Built by the author of **Elder ENB (`1,004,693` Nexus Mods downloads)**, **`RAW` (`HarperZ9/raw` + `raw-rt9` Wave 1 + `Superframe`)** replaces opaque wrapper silos with an MIT-licensed, telemetry-free engineering pipeline:
+Built by the author of **Elder ENB (`1,004,693` Nexus Mods downloads)**, **`RAW DX12 v7.1.0` (`HarperZ9/raw` + `raw-rt9` Wave 1 + `Superframe`)** replaces opaque wrapper silos with an MIT-licensed, telemetry-free engineering pipeline:
 
-| Capability | Legacy ENB / D3D11 Post Wrappers | Community D3D11 Shader Packs | `RAW DX12 v7.0+` (`raw-rt9` Wave 1 + `Superframe`) |
+| Capability | Legacy ENB and D3D11 Post Wrappers | Community D3D11 Shader Packs | `RAW DX12 v7.1.0` (`raw-rt9` Wave 1 and `Superframe`) |
 | :- | :- | :- | :- |
 | **API & Command Architecture** | Single-threaded D3D11 wrapper (`d3dcompiler_46e`) | D3D11 deferred/compute hooks | **D3D11-to-DX12 render graph (`raw::tx`), 65K bindless heap, `ExecuteIndirect`, mid-frame phase ownership** |
 | **Hardware Ray Tracing & GI** | Screen-space approximations only | Screen-space GI / skylighting | **Persistent 360-frame TLAS + SM 6.6 inline `RayQuery` GI, RTAO, sun/point shadows, plus `N102` `RawBridge` ABI** |

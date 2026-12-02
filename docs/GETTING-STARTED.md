@@ -1,8 +1,8 @@
-# Getting Started with The Playground (`Superframe 2.0+`)
+# Getting Started with The Playground (`Superframe v2.1.0`)
 
-**The Playground (`HarperZ9/superframe`)** is a multi-sensory creation, rendering, physical acoustics, and simulation engine built in C++23, BuildLang 2.0.0 (`GAPS=0`), Node 24, and Python 3.12. Every visual frame, musical note, pen-plotter path, and haptic pattern comes from explicit equations rather than black-box post-processing, and every run emits an offline-verifiable cryptographic receipt.
+**The Playground (`HarperZ9/superframe`, `v2.1.0`)** is a multi-sensory creation, rendering, physical acoustics, and simulation engine built in C++23, BuildLang v2.1.0 (`0` open language gaps, `117` certified omniverse kernels), Node 24, and Python 3.12. Every visual frame, musical note, pen-plotter path, and haptic pattern comes from explicit equations rather than black-box post-processing, and every run emits an offline-verifiable cryptographic receipt.
 
-This guide walks from a zero-setup 1-command install through your first multi-medium artifact, image study verification, building the C++23 + `40/40` BuildLang 2.0.0 renderer parity suite, playing the Wave 2 Physical-Model FDTD/Navier Plate DAW, and hot-reloading `RAW` shaders live in-game.
+This guide walks from a zero-setup 1-command install through your first multi-medium artifact, image study verification, building the C++23 and `40/40` BuildLang v2.1.0 renderer parity suite, playing the Wave 2 Physical-Model FDTD and Navier Plate DAW, and hot-reloading `RAW DX12 v7.1.0` shaders live in-game.
 
 
 
@@ -35,7 +35,7 @@ If you are working directly from a git clone instead of the prebuilt bundle, ins
 
 1. **Node.js 24+** (zero third-party `npm` runtime dependencies are required).
 2. **Python 3.12+** (stdlib alone runs `study_verify.py` and `engine_receipt.py`; run `python -m pip install -r packages/requirements.txt` for scientific/DAW test suites).
-3. **BuildLang `buildc 2.0.0+`** from [`HarperZ9/buildlang`](https://github.com/HarperZ9/buildlang) on your `PATH` (compiles `native/bld/`, `packages/daw/bld/`, `packages/world/bld/`, and `packages/plot-sheet/bld/`).
+3. **BuildLang `v2.1.0` (`buildc`)** from [`HarperZ9/buildlang`](https://github.com/HarperZ9/buildlang) on your `PATH` (compiles `native/bld/`, `packages/daw/bld/`, `packages/world/bld/`, and `packages/plot-sheet/bld/`).
 4. **CMake 3.24+ and a C++23 compiler** (MSVC 19.38+ / Visual Studio 2022+ on Windows, or GCC 13.3+ / Clang 17+ on Linux) for building `native/` from source.
 
 
@@ -123,7 +123,7 @@ python -I superframe/tools/study_verify.py out/study/picture/study.json superfra
 
 
 
-## 5. Build `native/` C++23 + `40/40` BuildLang 2.0.0 Parity Modules (`native/bld/`)
+## 5. Build `native/` C++23 and `40/40` BuildLang v2.1.0 Parity Modules (`native/bld/`)
 
 ### 5A. Build and Verify the C++23 Multi-Backend Renderer (`native/`)
 
