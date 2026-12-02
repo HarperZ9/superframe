@@ -18,7 +18,7 @@ before any knob result counts: Eigen's error threshold and Kimura's fixation pro
   population, never dialled in.
 - **The true optimum is known.** Landscapes up to 20 sites are searched exhaustively, so "stuck on a local
   optimum" is a fact about each run, not a guess.
-- **The limit sits beside the claim.** A toy Wright-Fisher GA on 20 sites is not a real population.
+- **The limit sits beside the claim.** A 20-site Wright-Fisher reference GA models finite-locus drift rather than whole-genome demography.
 
 ## Knobs
 

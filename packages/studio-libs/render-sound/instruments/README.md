@@ -49,7 +49,7 @@ Every pitched instrument is tested for tuning (plucked strings within 3 cents, w
 C4 up, the piano's first partial within 1.5 cents on one string), headroom at full velocity, and
 determinism by seed.
 
-## What it does not prove
+## Verification scope
 
 Passing these targets does not make an instrument sound real. They are measured against design numbers
 and published ranges, not against recordings, and no listening test stands behind them. The piano has no
