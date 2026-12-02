@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// N102: Companion GPU Compute Shader for Unified Hybrid Voxel + Polygon Depth & Seam Resolve.
+// Compiled from one BuildLang 2.0.0 source to both:
+//   - Vulkan SPIR-V (`buildc --target spirv`, validated via `spirv-val`)
+//   - DX12 HLSL     (`buildc --target hlsl`, for HarperZ9/raw D3D12 compute integration)
+// Zero em-dashes.
+
+#[compute(workgroup_size = [8, 8, 1])]
+fn cs_hybrid_voxel_poly_depth_resolve(
+    width: u32,
+    height: u32,
+    seam_margin_q16: u32,
+    z_far_q16: u32,
+    voxel_depth_q16: &[u32],
+    voxel_mat: &[u32],
+    poly_depth_q16: &[u32],
+    poly_mat: &[u32],
+    seam_flags: &[u32],
+    out_depth_q16: &mut [u32],
+    out_kind: &mut [u32],
+    out_mat: &mut [u32],
+    out_alert: &mut [u32]
+) ~ Gpu {
+    let x = gl_GlobalInvocationID.x;
+    let y = gl_GlobalInvocationID.y;
+    if x < width {
+        if y < height {
+            let idx = y.wrapping_mul(width).wrapping_add(x);
+            let vd = voxel_depth_q16[idx];
+            let vm = voxel_mat[idx];
+            let pd = poly_depth_q16[idx];
+            let pm = poly_mat[idx];
+            let sf = seam_flags[idx];
+
+            let has_v: u32 = if vd < z_far_q16 { 1 } else { 0 };
+            let has_p: u32 = if pd < z_far_q16 { 1 } else { 0 };
+
+            let mut resolved_d: u32 = z_far_q16;
+            let mut resolved_k: u32 = 0;
+            let mut resolved_m: u32 = 0;
+            let mut alert: u32 = 0;
+
+            if has_v != 0 {
+                if has_p != 0 {
+                    let diff = if pd >= vd { pd.wrapping_sub(vd) } else { vd.wrapping_sub(pd) };
+                    if diff < seam_margin_q16 {
+                        if sf != 0 {
+                            // Certified flush seam weld: bias polygon cleanly to eliminate Z-fighting
+                            resolved_d = if pd > 16 { pd.wrapping_sub(16) } else { pd };
+                            resolved_k = 2;
+                            resolved_m = pm;
+                            alert = 1; // seam_welded
+                        } else {
+                            // Fail-closed Z-fighting / clipping alert
+                            resolved_d = vd;
+                            resolved_k = 1;
+                            resolved_m = vm;
+                            alert = 1024;
+                        }
+                    } else if pd < vd {
+                        resolved_d = pd;
+                        resolved_k = 2;
+                        resolved_m = pm;
+                    } else {
+                        resolved_d = vd;
+                        resolved_k = 1;
+                        resolved_m = vm;
+                    }
+                } else {
+                    resolved_d = vd;
+                    resolved_k = 1;
+                    resolved_m = vm;
+                }
+            } else if has_p != 0 {
+                resolved_d = pd;
+                resolved_k = 2;
+                resolved_m = pm;
+            }
+
+            out_depth_q16[idx] = resolved_d;
+            out_kind[idx] = resolved_k;
+            out_mat[idx] = resolved_m;
+            out_alert[idx] = alert;
+        }
+    }
+}

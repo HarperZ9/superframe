@@ -74,6 +74,14 @@ source to both `--target wgsl` (WebGPU) and `--target hlsl` (DX12) under the
 `superframe/lib/cross_api_parity.mjs`), pinning 0-bit quantized 100 Hz state hash parity,
 PSNR >= 60 dB, and p99 OKLab DeltaE <= 0.002 with fail-closed planted controls.
 
+`hybrid_voxel_polygon_core.bld` implements the N102 unified hybrid voxel and polygon engine core.
+It combines sparse brick SVO voxel ray-marching, watertight Q16.16 polygon triangle-mesh BVH
+intersection, zero-clipping depth and seam-weld compositing, and the 240-byte C-layout
+`raw_bridge_abi` interop contract shared across `HarperZ9/raw`, `HarperZ9/superframe`, and
+`games/low-water/`. Its companion Vulkan 1.0 SPIR-V and DX12 HLSL depth-resolve compute kernel
+lives in `hybrid_voxel_polygon_core_shaders.bld`, gated by six fail-closed engine controls
+covering error codes `-1021` through `-1026`.
+
 During the first port all 110,592 colour floats of that frame were also compared one by one
 against a C++ build and were equal.
 
