@@ -159,6 +159,19 @@ def bubble_set(state, v, f, delta, amp, fs):
                          ctypes.c_double(amp), ctypes.c_double(fs))
 
 
+def voice_to_f32(state, state32, v, modes):
+    """daw_voice_to_f32: copy voice v's f64 coefficients (a1, a2, b) into float32 (a1, a2, b, y1, y2)."""
+    f32p = lambda a: a.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+    lib().daw_voice_to_f32(_p(state[0]), _p(state[1]), _p(state[2]), *(f32p(a) for a in state32[:5]),
+                           ctypes.c_size_t(v), ctypes.c_size_t(modes))
+
+
+def plate_strike_at(state, v, modes, f11, r, x, z, eta, amp, fs):
+    """daw_plate_strike_at: voice v becomes a simply supported plate (side ratio r = a / b) struck at (x, z)."""
+    lib().daw_plate_strike_at(*(_p(a) for a in state), ctypes.c_size_t(v), ctypes.c_size_t(modes),
+                              *(ctypes.c_double(q) for q in (f11, r, x, z, eta, amp, fs)))
+
+
 def string_block(state, sos, hammer, vel, n, frames, acc=None):
     """bld/string.bld for one stiff string: state is (ring, zi, k) as made by string_state; sos is the
     (sections, 6) loop filter. Adds `frames` samples into acc (zeros when None) and returns acc."""

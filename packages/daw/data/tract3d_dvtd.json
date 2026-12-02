@@ -1,0 +1,75 @@
+{
+ "method": "3D FDTD in 1.4 mm voxels, rigid walls, last 6.0 mm of the tract open (p = 0), 30 ms",
+ "speed_of_sound": 345.0,
+ "conditions": "as the printed models were measured, air at 22 C",
+ "rows": [
+  {
+   "model": "s1-22-ehe-schwa",
+   "voxels": 23859,
+   "length_mm": 190.0,
+   "resonances_hz": [
+    312.5,
+    1512.6,
+    2150.1,
+    2962.7
+   ],
+   "measured_hz": [
+    337.4,
+    1570.8,
+    2259.1,
+    3105.0
+   ]
+  },
+  {
+   "model": "s1-01-bahn-tense-a",
+   "voxels": 20266,
+   "length_mm": 180.1,
+   "resonances_hz": [
+    491.7,
+    1141.7,
+    2116.8,
+    2304.3
+   ],
+   "measured_hz": [
+    517.2,
+    1114.2,
+    2314.8,
+    3263.6
+   ]
+  },
+  {
+   "model": "s1-03-tiere-tense-i",
+   "voxels": 31550,
+   "length_mm": 189.2,
+   "resonances_hz": [
+    170.8,
+    1754.3,
+    2533.5,
+    2929.3
+   ],
+   "measured_hz": [
+    187.5,
+    1803.4,
+    2615.7,
+    3183.8
+   ]
+  },
+  {
+   "model": "s1-05-bude-tense-u",
+   "voxels": 40545,
+   "length_mm": 222.1,
+   "resonances_hz": [
+    187.5,
+    641.7,
+    1875.1,
+    2579.3
+   ],
+   "measured_hz": [
+    194.2,
+    654.6,
+    1927.4,
+    2701.3
+   ]
+  }
+ ]
+}

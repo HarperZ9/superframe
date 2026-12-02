@@ -46,13 +46,31 @@ function barUnder(ball, scene) {
   return best;
 }
 
+export function plateFundamental(material, a, b, h) {
+  const E = MECH[`${material}.E`], rho = MECH[`${material}.rho`], nu = MECH[`${material}.nu`];
+  const D = (E * h ** 3) / (12 * (1 - nu ** 2));
+  return (Math.PI / 2) * (1 / a ** 2 + 1 / b ** 2) * Math.sqrt(D / (rho * h));
+}
+
+// The plate under a ball, if it lands inside one: the landing point as fractions of the two sides.
+function plateUnder(ball, scene) {
+  for (const [i, p] of (scene.plates ?? []).entries()) {
+    const x = (ball.x - p.x0) / p.a, z = (ball.z - p.z0) / p.b;
+    if (x > 0 && x < 1 && z > 0 && z < 1 && ball.y > p.y) return { i, x, z, top: p.y + p.h / 2 + ball.radius };
+  }
+  return null;
+}
+
 // Every impact of every ball until it settles (bounce height under 2 mm), in engine time, as heard at the
 // listener: emitted after the sound's flight time, with 1/r spreading (re 1 m).
 export function impacts(scene = IMPACT_SCENE) {
   const out = [], c = speedOfSound(scene.temperatureC);
   scene.balls.forEach((ball, j) => {
     const hit = barUnder(ball, scene);
-    if (!hit) return;
+    if (!hit) {
+      plateBounces(ball, j, scene, out);
+      return;
+    }
     const bar = scene.bars[hit.i];
     const f1 = barFundamental(bar.material, bar.length, bar.thickness), eta = DECAY[`${bar.material}.eta_measured`];
     const point = [ball.x, bar.y + bar.thickness / 2, bar.z];
@@ -66,7 +84,26 @@ export function impacts(scene = IMPACT_SCENE) {
       t += (2 * v) / G;
     }
   });
-  return out.sort((a, b) => a.heard - b.heard);
+  return out.sort((a, b) => a.heard - b.heard || b.kind - a.kind);
+}
+
+// A ball's bounces on a plate: before each strike a kind-4 event carries the side ratio a / b and the landing
+// fraction along b; the strike itself (kind 3 + 0.999 x) carries the plate's fundamental f11.
+function plateBounces(ball, j, scene, out) {
+  const hit = plateUnder(ball, scene);
+  if (!hit) return;
+  const p = scene.plates[hit.i], c = speedOfSound(scene.temperatureC);
+  const f1 = plateFundamental(p.material, p.a, p.b, p.h), eta = DECAY[`${p.material}.eta_measured`];
+  const r = Math.hypot(ball.x - scene.listener[0], p.y - scene.listener[1], ball.z - scene.listener[2]);
+  let t = Math.sqrt((2 * (ball.y - hit.top)) / G) + 0.15 * j, v = Math.sqrt(2 * G * (ball.y - hit.top));
+  const v0 = v;
+  while ((v * v) / (2 * G) > 0.002) {
+    const common = { t, heard: t + r / c, f1, eta, plate: hit.i, ball: j, x: hit.x, z: hit.z, r };
+    out.push({ ...common, kind: 4, f1: p.a / p.b, eta: hit.z, amp: 0, setup: true });
+    out.push({ ...common, kind: 3 + 0.999 * hit.x, amp: (0.5 * (v / v0)) / r });
+    v *= RESTITUTION;
+    t += (2 * v) / G;
+  }
 }
 
 const nowS = () => Number(process.hrtime.bigint()) / 1e9;   // QueryPerformanceCounter on Windows, as the host

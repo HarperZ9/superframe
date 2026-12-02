@@ -29,8 +29,8 @@ Two paths:
 | Impact | contact point, material, shape (`rooms/core/data/impact-scene.js`) | modes of the struck object weighted by their shapes at the landing point, strike strength from impact speed, delay and 1/r to the listener | modal core, measured materials and loss factors | built, live from the engine's geometry |
 | Bubbles, surf | foam and bubble fields | Minnaert rings with damping | wavelab bubble | rain bubbles built, live (`daw.rain_stream`, one-mode voices) |
 | Wind | swaying geometry | f^-beta turbulence with beta from a measured storm recording, aeolian tones f = St U / d under gusts | Strouhal, `measured/storm_spectra.json` | built, offline; held to the recordings' slope within 0.1 and the howl's 187.5 Hz peak within 3 percent |
-| Thunder | flash, channel geometry | shock to acoustic, channel tortuosity | wavelab Burgers | next |
-| Ocean | surface spectrum | breaking-wave bubble populations | wavelab | next |
+| Thunder | flash, channel geometry | N-waves from each segment of a tortuous channel, heard at their own distances, air absorption by ISO 9613-1 | Few 1969, propagate | built, offline; the low bands within 0.1 of the rain-and-thunder recording |
+| Ocean, surf | surface spectrum, breaking waves | bubble-cloud noise at the recording's slope under a breaker envelope | storm_spectra | built, offline; slope within 0.1, four band fractions within 0.11, wave period within 5 percent |
 | Rooms and media | the scene's geometry | room modes, path delay, air absorption | room modes, ISO 9613-1 | built |
 
 ## 4. Measured cost and latency
@@ -75,7 +75,7 @@ peak ratio, `attack_time`, `delay_time`); `waveguide.string`, `waveguide.piano`;
 
 BuildLang exports (`bld/dsp.bld`, `bld/dsp32.bld`, `bld/live.bld`, all `extern "C"`): `daw_modal_coeffs`,
 `daw_modal_process`, `daw_path_linear`, `daw_bank_process`, `daw_bank_live`, `daw_voice_set`, and since
-2026-11-06 `daw_bank_f32`, `daw_voice_strike_at` and `daw_bubble_set`. Build the kernels as one file (as
+2026-11-06 `daw_bank_f32`, `daw_voice_strike_at`, `daw_bubble_set`, `daw_plate_strike_at` and `daw_voice_to_f32`. Build the kernels as one file (as
 `daw/native.py` does): buildc prefixes the C names of exports inside a module.
 
 Changes:
@@ -85,10 +85,17 @@ Changes:
   field now carries a bar's landing point (`1 + 0.999 x`); a plain `1` means a strike at the end of the bar,
   where every mode moves (the free-end shape is 2 there, so it sounds twice as loud as the old equal weighting). Nothing was removed or renamed.
 
+- 2026-11-06, later: the live host renders with the f32 bank (`daw_voice_to_f32` copies each voice set in f64);
+  live events gained kind 3 (a plate struck at x along its first side, `3 + 0.999 x`) and kind 4 (the next plate
+  strike's side ratio and position along its second side). New modules `storms` (thunder, surf), `airways`
+  (nasal sinuses, subglottal tract) and `tract3d` (3D vocal tract). Nothing was removed or renamed.
+
 ## 7. Next
 
-1. The other collision shapes of the rooms (plates, spheres) as live strike targets, through the outline and
-   plate modes.
-2. Thunder and surf, each held to the saved storm recordings' spectra.
-3. A WebAssembly build of the BuildLang kernels for the browser rooms, if buildc's wasm target can be made to
-   carry them, so a page can sound without the native host.
+1. Spheres as strike targets: a solid sphere's spheroidal modes need Lamb's frequency equation, which this
+   package will take from a sourced copy, not from memory.
+2. A WebAssembly build of the kernels for the browser rooms. buildc's wasm backend stops at the first indexed
+   store ("indexed store is not yet supported in the WASM backend"), so this waits on BuildLang: indexed loads
+   and stores through slices made by `slice::from_raw_parts(_mut)` over linear memory, the f64 maths builtins the
+   kernels call (exp, cos, sin, sqrt, floor), and `extern "C"` functions as wasm exports.
+3. Live thunder and surf events, and impacts on the rooms' other shapes.
