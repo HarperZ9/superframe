@@ -96,6 +96,7 @@ jobs:
           node --test games/low-water/world/tests/world.test.mjs
           node --test games/low-water/world/tests/coastal-civ.test.mjs
           node --test games/low-water/world/tests/moral-settlement-civ.test.mjs
+          node --test games/low-water/world/tests/low-water-civ-inner-arena-n67.test.mjs
         env:
           BUILDC: buildc
       # The fourier lettering kernel is BuildLang: its resampling, descriptors, pixel-error cut and alignment must

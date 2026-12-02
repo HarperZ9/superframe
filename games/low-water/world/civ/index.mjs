@@ -7,3 +7,10 @@ export {
   createCoastalCivSim, replayCommands, verifyReplayReceipt,
 } from "./settlement-sim.mjs";
 export { extractSettlementRenderState } from "./render-hook.mjs";
+export {
+  N67_ERRORS, GULLET_DISTRICTS, HALDANE_ERAS, PERSECUTION_STAGES,
+  ASSESSOR_SELF_LIES, ASSESSOR_BOONS, INNER_RESOLUTIONS, CIVIC_CHOICES,
+  createGulletWorld, verifyWorldInvariants, upgradeDistrict, advanceHaldaneEra,
+  stepGulletTurn, takePaidBoon, materializeSelfLieBoss, resolveInnerArenaEncounter,
+  hashGulletWorld, hashSelfLieBoss, runTenTurnChoiceReplay,
+} from "./gullet-haldane-inner-arena.mjs";
