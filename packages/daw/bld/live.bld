@@ -82,3 +82,89 @@ extern "C" fn daw_bubble_set(a1p: *mut f64, a2p: *mut f64, bp: *mut f64, y1p: *m
     y1[v] = 0.0;
     y2[v] = 0.0;
 }
+
+// Copy voice v's coefficients (set in f64 by daw_voice_strike_at or daw_bubble_set) into the f32 bank's
+// arrays and silence its f32 state, so the live host can render with daw_bank_f32.
+extern "C" fn daw_voice_to_f32(a1p: *const f64, a2p: *const f64, bp: *const f64, a1f: *mut f32, a2f: *mut f32,
+                               bf: *mut f32, y1f: *mut f32, y2f: *mut f32, v: usize, modes: usize) {
+    let end = v * modes + modes;
+    let a1 = unsafe { slice::from_raw_parts(a1p, end) };
+    let a2 = unsafe { slice::from_raw_parts(a2p, end) };
+    let b = unsafe { slice::from_raw_parts(bp, end) };
+    let c1 = unsafe { slice::from_raw_parts_mut(a1f, end) };
+    let c2 = unsafe { slice::from_raw_parts_mut(a2f, end) };
+    let g = unsafe { slice::from_raw_parts_mut(bf, end) };
+    let y1 = unsafe { slice::from_raw_parts_mut(y1f, end) };
+    let y2 = unsafe { slice::from_raw_parts_mut(y2f, end) };
+    let mut k: usize = v * modes;
+    while k < end {
+        c1[k] = a1[k] as f32;
+        c2[k] = a2[k] as f32;
+        g[k] = b[k] as f32;
+        y1[k] = 0.0;
+        y2[k] = 0.0;
+        k = k + 1;
+    }
+}
+
+// Voice v becomes a simply supported rectangular plate (Navier) with fundamental f11 and side ratio r = a / b,
+// struck at (x, z) as fractions of its sides: its lowest `modes` modes (m, n up to 5) ring at
+// f11 (m^2 + n^2 r^2) / (1 + r^2), each weighted by sin(m pi x) sin(n pi z) / (rank + 1).
+extern "C" fn daw_plate_strike_at(a1p: *mut f64, a2p: *mut f64, bp: *mut f64, y1p: *mut f64, y2p: *mut f64,
+                                  v: usize, modes: usize, f11: f64, r: f64, x: f64, z: f64, eta: f64, amp: f64,
+                                  fs: f64) {
+    let base = v * modes;
+    let a1 = unsafe { slice::from_raw_parts_mut(a1p, base + modes) };
+    let a2 = unsafe { slice::from_raw_parts_mut(a2p, base + modes) };
+    let b = unsafe { slice::from_raw_parts_mut(bp, base + modes) };
+    let y1 = unsafe { slice::from_raw_parts_mut(y1p, base + modes) };
+    let y2 = unsafe { slice::from_raw_parts_mut(y2p, base + modes) };
+    let pi: f64 = 3.141592653589793;
+    let mut last: f64 = 0.0;
+    let mut k: usize = 0;
+    while k < modes {
+        let q = next_plate_ratio(r, last);
+        last = q;
+        let m: f64 = floor(q / 100.0);
+        let n: f64 = q - 100.0 * m;
+        let mut f: f64 = f11 * (m * m + n * n * r * r) / (1.0 + r * r);
+        let mut g: f64 = amp * sin(m * pi * x) * sin(n * pi * z) / ((k as f64) + 1.0);
+        if f > 0.45 * fs {
+            f = 0.45 * fs;
+            g = 0.0;
+        }
+        let rr: f64 = exp(0.0 - (pi * f * eta + 2.0) / fs);
+        a1[base + k] = 2.0 * rr * cos(2.0 * pi * f / fs);
+        a2[base + k] = rr * rr;
+        b[base + k] = g;
+        y1[base + k] = 0.0;
+        y2[base + k] = 0.0;
+        k = k + 1;
+    }
+}
+
+// The next plate mode above the one coded `last` (100 m + n, 0 to start), in order of m^2 + n^2 r^2 and then of
+// the code, so equal frequencies come out one after the other. Returns its code 100 m + n.
+fn next_plate_ratio(r: f64, last: f64) -> f64 {
+    let lm: f64 = floor(last / 100.0);
+    let ln: f64 = last - 100.0 * lm;
+    let lw: f64 = if last > 0.0 { lm * lm + ln * ln * r * r } else { 0.0 };
+    let mut best: f64 = 0.0;
+    let mut bw: f64 = 1.0e300;
+    let mut m: f64 = 1.0;
+    while m <= 5.0 {
+        let mut n: f64 = 1.0;
+        while n <= 5.0 {
+            let w = m * m + n * n * r * r;
+            let code = 100.0 * m + n;
+            let after = w > lw || (w == lw && code > last);
+            if after && (w < bw || (w == bw && code < best)) {
+                bw = w;
+                best = code;
+            }
+            n = n + 1.0;
+        }
+        m = m + 1.0;
+    }
+    best
+}

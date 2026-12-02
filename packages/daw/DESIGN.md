@@ -197,13 +197,19 @@ Competitive table. Rows marked "memory" are from general knowledge of these prod
 
 Done from the previous three steps: the device binding is in BuildLang and the host is BuildLang; aluminium and steel damping are measured; bowing and a reed exist; the voice has lip radiation, wall loss and two-mass folds, with measured MRI tract resonances on file.
 
-Done this round: unchecked slice access and vectorised release builds in BuildLang, and an f32 vector bank (0.41 ns per mode-sample); impacts from the rooms' collision geometry with the landing point setting the modes; live raindrop bubbles (about 1,300 a second for light rain, no missed deadline); wind held to three measured storm recordings; folds coupled to a waveguide tract, a nasal branch and the oesophageal voice.
+Done this round:
+- The live host renders with the f32 bank: 0.21 ms per 10 ms period for the impact scene (was 0.37) and 0.43 ms for light rain (was 0.70).
+- Plates from the rooms as strike targets: a simply supported plate (Navier modes) struck where the ball lands, its modes weighted by sin(m pi x) sin(n pi z).
+- Thunder (N-waves from a tortuous channel, ISO 9613-1 on the way) and surf (bubble-cloud noise under breakers), each held to a measured storm recording.
+- The nasal tract with a maxillary sinus (its Helmholtz zero within 1 percent), the subglottal tract with the lungs (a quarter-wave resonator with large lungs, lowered a little by real ones), and a 3D vocal tract: the wave equation in the voxels of the Dresden MRI meshes.
+
+Not done: spheres (a solid sphere's modes need Lamb's frequency equation from a source) and the WebAssembly build (buildc's wasm backend does not yet support indexed stores; the need is with the BuildLang agent).
 
 Next three steps:
 
-1. The f32 bank in the live host with voices allocated per kind, and the wasm build of the kernels for the browser rooms.
-2. Plates and spheres from the rooms' geometry as strike targets; thunder and surf held to the storm recordings.
-3. A nasal tract and sinuses from MRI, the subglottal tract and lungs, and a 3D tract.
+1. The WebAssembly build of the kernels once BuildLang's wasm backend carries slices and stores; spheres from a sourced Lamb equation.
+2. Live thunder, surf and wind as engine events, and the rooms' other shapes as strike targets.
+3. The 3D tract with yielding walls and radiation, coupled to the two-mass folds, and a nasal tract from MRI.
 
 Folded in from manufacturer manuals read as local research copies (no text from them ships here). The first two are built (section 3.7):
 

@@ -137,3 +137,28 @@ def test_f32_vector_bank_tracks_the_f64_bank():
     assert np.max(np.abs(o32 - o64)) / np.max(np.abs(o64)) < 5e-3          # f32 phase drift: -46 dB after 80 ms
     st32b = tuple(np.ascontiguousarray(x, np.float32) for x in (a1, a2, b, *([np.zeros(voices * modes)] * 3)))
     assert np.array_equal(run(native.bank_f32, st32b), o32)                   # same input, same bits
+
+
+def test_live_voice_reaches_the_f32_bank_unchanged_but_for_rounding():
+    modes = 6
+    state = tuple(np.zeros(2 * modes) for _ in range(5))
+    native.voice_strike_at(state, 1, modes, 440.0, 2.3e-4, 0.7, 0.224, FS)
+    st32 = tuple(np.ones(2 * modes, np.float32) for _ in range(6))
+    native.voice_to_f32(state, st32, 1, modes)
+    for i in range(3):
+        assert np.array_equal(st32[i][modes:], state[i][modes:].astype(np.float32))
+    assert not st32[3][modes:].any() and not st32[4][modes:].any()     # its f32 state is silenced
+    assert np.all(st32[0][:modes] == 1.0)                                 # voice 0 untouched
+
+
+def test_plate_voice_has_the_navier_modes_and_shapes():
+    from daw.shapes_2d import RectPlate
+    plate = RectPlate(M.material("aluminium"), 0.4, 0.3, 0.003)
+    m = plate.modes(5, 5)
+    modes, f11 = 12, m.freqs[0]
+    state = tuple(np.zeros(modes) for _ in range(5))
+    native.plate_strike_at(state, 0, modes, f11, 0.4 / 0.3, 0.3, 0.7, 2.3e-4, 1.0, FS)
+    a1, _ = native.modal_coeffs(m.freqs[:modes], np.pi * m.freqs[:modes] * 2.3e-4 + 2.0, FS)
+    assert np.allclose(state[0], a1, atol=1e-12)
+    want = np.asarray(m.shape((0.3, 0.7)))[:modes] / np.arange(1, modes + 1)
+    assert np.allclose(state[2], want, atol=1e-12)
