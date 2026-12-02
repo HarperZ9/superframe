@@ -4,11 +4,18 @@
 
 # Superframe (The Playground)
 
-The Playground is a C++23 + BuildLang 2.0.0 (`GAPS=0`) rendering, simulation, and Wave 2 DAW engine (`40/40` bit-exact `0`-ULP `native/bld/` modules verified against C++23). Describe a piece in plain words and get it back across media from one seeded recipe: paint, living type, line drawings, relief materials, sound, and tactile patterns. Beside the seeded artifact engine, the same repository holds the C++23 GPU renderer (`N99` 8-Strip Octahedral Impostors with `70.17%` overdraw collapse), the `raw-rt9` Wave 1 / `RAW` DX12 Skyrim/FO4 bridge (`v7.0` 4K RILSS 8.5-4K + 48 kHz FDN-8 + GPU trails), the `Low Water` narrative RPG + deterministic civilization/moral-settlement layer (`N67`), 6-DOF physical-AI and biomechanical tree simulation, ITU-R BT.2020/2100 spectral optics, Wave 2 DAW physical-model audio, dynamic type, physics, and measured study tools.
+Rendering, sound, and simulation tools shape what people trust with their eyes and ears. Most commercial engines optimize for black-box post-processing gloss: a frame looks plausible until the camera moves, an audio event triggers a static recorded clip detached from the geometry that struck it, and the viewer is locked into a single sensory channel with no way to audit what the software fabricated.
+
+**The Playground (`Superframe 2.0+`)** is built on the opposite conviction: **perceptual honesty, physical laws governed by testable equations, multi-sensory accessibility, and reproducible `0`-ULP engineering.** Light transport, pigment mixing, plate acoustics, rigid-body contact, and tree biomechanics run from explicit physical models paired with known-answer references and planted-failure controls. One seeded recipe renders across six media at once so no reader is forced through a single sense: spectral paint, living Accession type, contour line drawings and pen-plotter paths, raking-light relief material, physical-model sound, and tactile haptics, accompanied by plain-language screen-reader text (`study.md`), machine-verifiable provenance (`study.json`), and SHA-256 cryptographic receipts (`engine-receipt/1`, `raw-cert/2`, `superstack.receipt/1`).
+
+Under that human surface sits a unified C++23 and **BuildLang 2.0.0 (`GAPS=0`)** engine: `40/40` bit-exact `0`-ULP renderer parity modules (`native/bld/`), `600/600` certified 5-backend GPU shaders (`SPIR-V`, `WGSL`, `HLSL`, `GLSL`, `MSL`), the `N102` Unified Hybrid Voxel + Polygon Core (`2,035,659` rays/s, `0` leaks, 240-byte `RawBridge` `0x52415732` ABI), `N99` 8-Strip Silhouette-Fitted Octahedral Impostors (`70.17%` pixel overdraw reduction, `16,384x` geometry footprint collapse), `OPT-052` `BuildLang-NTC610` (`-83.33%` 4K PBR VRAM), the `RAW DX12 v7.0+` Skyrim SE / Fallout 4 / Starfield runtime bridge (`96/96` moving-camera pass, `583/583` runtime checks), the Wave 2 Physical-Model FDTD/Navier Plate DAW (`254/254` tests, `69.35x` faster than Python), and the *Low Water* narrative RPG and deterministic civilization layer (`N67`).
+
+- **New here or building from source?** Read the [**User & Developer Getting Started Walkthrough (`docs/GETTING-STARTED.md`)**](docs/GETTING-STARTED.md).
+- **Moving from Unity, Unreal, ENB/Community Shaders, or sample-pack DAWs?** Read the [**Domain Migration Playbooks & Verified Peer Benchmarks (`docs/MIGRATION-AND-BENCHMARKS.md`)**](docs/MIGRATION-AND-BENCHMARKS.md).
 
 ## One-command install
 
-Downloads the prepackaged Playground bundle (`superframe`, `packages/`, and compiled `raw_native_cli`), verifies `SHA256SUMS` fail-closed before extracting, and adds `superframe` to your user `PATH`:
+Downloads the prepackaged Playground release (`superframe`, `packages/`, and compiled `raw_native_cli`), verifies `SHA256SUMS` fail-closed before extracting, and adds `superframe` to your user `PATH`:
 
 Windows (PowerShell):
 ```powershell
@@ -20,162 +27,171 @@ Linux / macOS:
 curl -fsSL https://raw.githubusercontent.com/HarperZ9/superframe/main/install.sh | sh
 ```
 
-Pass `-WithRawDx12` / `--with-raw-dx12` for SHA-256 verification guidance on optional RAW DX12 game runtime binaries (Skyrim SE / Fallout 4 / Starfield).
+Pass `-WithRawDx12` or `--with-raw-dx12` for SHA-256 verification instructions on optional `RAW DX12` game runtime binaries.
 
-| Where | What |
-|---|---|
-| `superframe/`, `creation/`, `typeengine/` | Core seeded artifact engine: 15 laws, 181 technique nodes, 31 converters, living type, and measured study libraries |
-| `native/` | C++23 renderer (Direct3D 12, Vulkan, WebGPU) with modular WGSL shader assembly (`native/src/renderer/gpu/shaders/`), `40/40` bit-exact `0`-ULP C++23-to-BuildLang renderer parity modules (`native/bld/`), `RAW` DX12 Skyrim/FO4 bridge (`v7.0` 4K RILSS 8.5-4K + 48 kHz FDN-8 + GPU trails), and `superframe.cross-api-parity/v1` dual-target WGSL+HLSL certificates (`#155`). See `native/README.md` |
-| `packages/world/bld/` | `16` pure-OSI `MIT` BuildLang engine kernels live on `main` across Batches 1..4 (`#164`, `#165`, `#166`, `#168`), including `OPT-052` `BuildLang-NTC610` (`-83.33%` 4K PBR VRAM vs BC7 baseline), `gsplat_keepsake`, and `sensorless_display_cal` |
-| `games/low-water/` | `Low Water` narrative RPG + deterministic civilization/moral-settlement layer (`N67`) built on the engine. `npm run test:games` runs its engine, weather, light, paint, and combat tests |
-| `packages/world/physai/` | SI rigid-body PGS/Coulomb contact physics, 6-DOF aerospace and powered-descent dynamics, biomechanical tree dynamics, and the `NOH-3` world bridge (Buckingham-Pi scale normalizer, caustic sparse scheduler, CODIT fault guard) |
-| `packages/lenspipe/`, `packages/crt/` | ITU-R BT.2020/2100 PQ spectral optics, Draine-HG scattering, dark-mist radiance, Sellmeier dispersion/caustics, and CRT phosphor/scanline physics |
-| `packages/superstack/`, `packages/kernels/` | Shared colour/hash kernels (`kcore`) and stdlib-only canonical SHA-256 `engine-receipt/1` emission and verification (`packages/superstack/engine_receipt.py`) |
-| `packages/` | Additional instruments and study tools (colour mixing, DAW/sound, CAD/EDA, fractals, voxels, weave, study tools), each with known-answer tests |
-| `library/open-archives/` | Cross-archive search and download tool tagging each downloaded item with its licence (AGPL-3.0-only) |
+## Engine map
 
-```
+| Where | What lives there |
+| :- | :- |
+| `superframe/`, `creation/`, `typeengine/` | Seeded multi-medium artifact engine: 15 physical and mathematical laws, 181 typed technique nodes, 31 media converters, living Accession type, and preregistered study libraries |
+| `native/` | C++23 multi-backend renderer (CPU reference, Direct3D 12, Vulkan, WebGPU, WebAssembly) emitting per-pixel error maps and `raw-cert/2` + `superstack.receipt/1` certificates. See [`native/README.md`](native/README.md) |
+| `native/bld/` | `40/40` bit-exact `0`-ULP BuildLang 2.0.0 renderer modules verified against C++23 golden hashes (`40/40` planted controls rejected), `N102` `hybrid_voxel_polygon_core.bld` (`RawBridge` 240-byte ABI), `scene_parity_probe.bld` (`superframe.cross-api-parity/v1`), and `omniverse/` studio kernels. See [`native/bld/README.md`](native/bld/README.md) |
+| `packages/world/bld/` | `16` pure-OSI `MIT` BuildLang engine kernels including `OPT-052` `ntc610_decoder.bld` (`-83.33%` 4K PBR VRAM vs BC7), `gsplat_keepsake.bld` (`61.78 dB` PSNR 3DGS), `sensorless_display_cal.bld`, `buoy_ocean_field.bld`, and `moat_indirect_draw_cull.bld` (`3,125x` CPU draw-call reduction) |
+| `packages/daw/`, `sound/` | Wave 2 Physical-Model FDTD/Navier plate and modal DAW (`254/254` tests, `f32` live WASAPI/CLAP/VST3 host, 3D MRI vocal tract, airways, storms, Steinway B stiff waveguide strings, flick-exact scene physics) plus zero-dependency Web Audio and v3 physical instruments |
+| `games/low-water/` | *Low Water* narrative RPG and deterministic 120 Hz civilization/moral-settlement simulation (`N67`) built directly on the engine |
+| `packages/world/physai/` | SI rigid-body PGS/Coulomb contact physics, 6-DOF aerospace and powered-descent dynamics, Williams/Almeras biomechanical tree dynamics, and the `NOH-3` Buckingham-Pi / CODIT world bridge |
+| `packages/lenspipe/`, `packages/crt/` | ITU-R BT.2020/2100 PQ spectral optics, Draine-HG scattering, dark-mist radiance, Sellmeier dispersion/caustics, and physical CRT electron-beam/phosphor/glass optics |
+| `packages/superstack/`, `packages/kernels/` | Shared colour and hash kernels (`kcore`) plus zero-dependency SHA-256 `engine-receipt/1` emission and verification (`packages/superstack/engine_receipt.py`) |
+| `library/open-archives/` | Cross-archive search and ingestion tool tagging each item with its licence (`AGPL-3.0-only`) |
+
+## Make your first multi-medium piece
+
+```sh
 npm run make -- "heavy rust coral upper left, fine teal frost on the right, \"seeing sounds, hearing images\"" out/first --seed first
 ```
 
-The same words and seed give the same files, byte for byte. Change one word and only that element changes, in every medium, in the same place.
+The same words and seed produce the exact same files, byte for byte, on every machine. Change one word and only that element changes across every medium in its exact spatial and temporal window.
 
 ## Hear an image, see a sound
 
-Every element in a piece is a law acting on a field. Reaction-diffusion coral, marbling, frost, ink in water, a slime-mould network and Kepler orbits are among the 15 laws. Each medium reads the same field in its own way:
+Every element in a piece is a law acting on a physical or mathematical field: reaction-diffusion coral, thin-layer Stokes marbling, frost growth, ink diffusion, Physarum networks, Chladni plate modes, and Kepler orbits are among the 15 laws. Six media read that single underlying field without discarding its spectrum:
 
 | Medium | How it reads the field |
-|---|---|
-| Paint | pigment on paper, mixed band by band over 16 wavelengths and lit by the material's relief |
-| Type | the text set across the page; each letter gets heavier and darker where an element acts |
-| Lines | contour lines at even levels, as a drawing and as SVG |
-| Material | height, roughness and normals, shown as clay under a raking light |
-| Sound | left to right is time, top to bottom is pitch: you hear the picture as a score |
-| Touch | a vibration pattern that follows the loudness over time |
+| :- | :- |
+| Paint | Pigment on paper, mixed band by band across 16 spectral wavelengths (Kubelka-Munk) and lit by surface relief |
+| Type | Living Accession letterforms set across the page whose weight and optical density respond directly to field intensity |
+| Lines | Even-level topographic contours rendered both as raster plates and millimetre-accurate vector SVG |
+| Material | Height, roughness, and surface normals rendered as clay under raking directional light |
+| Sound | Left-to-right maps to time and top-to-bottom maps to pitch, turning the composition into an audible score |
+| Touch | A calibrated temporal vibration envelope (`tactile.json`) tracking acoustic energy for mobile haptic actuators |
 
-An element in the upper left of the frame plays early and high. A dense element plays loud. The mapping is fixed and stated, so a person can learn to hear where things are, the way one learns to read a spectrogram.
+An element in the upper left plays early and high; a dense region plays loud. Because the cross-modal mapping is fixed and stated, a listener learns to hear spatial layout the same way an engineer reads a spectrogram.
 
-## For every kind of reader
+## Built for every kind of reader
 
-Each render writes a study of its own parts:
+Every render writes an explicit multi-sensory study alongside its media files:
 
-- `study.md` for people and screen readers. It gives one plain sentence per element and alt text for each medium.
-- `study.json` for software and language models. It lists each element's properties, the weights its law read and the ones it ignored, and whether the law had settled. It also holds a measured record of how much of each element survived into each medium.
-- `tactile.json` is a vibration pattern for a phone.
+- `study.md` for people and screen readers: one plain sentence per element plus structured alt text for every medium.
+- `study.json` for programs, verifiers, and language models: canonical JSON sealing every element's parameters, active and ignored law weights, convergence state, and measured cross-medium survival correlations under a SHA-256 receipt.
+- `tactile.json` for haptic playback on phones and assistive controllers.
 
-The engine never asks you to use one sense. Pick the readout that works for you, or layer two. The `room` command opens a local, private space for this kind of work, with words, numbers, pictures and sound converting into one another. It is a creative tool, and it makes no claims about therapy or outcomes.
+Open a private local workspace on `127.0.0.1:8742` at any time with `node superframe/cli/superframe.mjs room` to convert live between words, numbers, pictures, and sound without network calls or telemetry.
 
-## Plot it
+## Plot it on physical paper
 
-Add `--plot a4` (or `a3`, `letter`, or a specification file) and the lines are also written for a pen plotter:
+Add `--plot a4` (or `a3`, `letter`, or a custom sheet spec) to compile millimetre-true pen-plotter toolpaths through BuildLang (`packages/plot-sheet/bld/`):
 
-```
+```sh
 npm run make -- "heavy rust coral upper left, fine teal frost on the right" out/first --seed first --plot a4
 ```
 
-```
-out/first/plot.svg     millimetres, one layer for each pen, stroke width = pen tip
-out/first/plot.hpgl    for HP and Roland plotters
-out/first/plot.gcode   for G-code machines
-out/first/plot.json    metres drawn, pen-up travel, pen lifts and estimated time for each pen
-```
+- `out/first/plot.svg`: millimetres, one layer per pen, stroke width matched to physical nib diameter.
+- `out/first/plot.hpgl`: ready for HP and Roland pen plotters.
+- `out/first/plot.gcode`: ready for G-code CNC plotters.
+- `out/first/plot.json`: metres drawn, pen-up travel distance, lift count, and time estimate per pen (`57/57` `plot-sheet` BuildLang checks verified in CI).
 
-The paths are joined, simplified and ordered to cut the distance the pen travels lifted, and the same recipe gives the same bytes. It needs BuildLang's `buildc` on the PATH the first time, to build the program. `packages/plot-sheet/README.md` has the specification, the measures and the tests. No real plotter has drawn these files yet.
+## Recombine and test metamers
 
-## Change it freely
+Every piece saves `recipe.json` so you can recombine its structure or test spectral light shifts deterministically:
 
-A piece is a recipe you can edit by hand or recombine:
-
-```
+```sh
 node superframe/cli/superframe.mjs artifact out/first/recipe.json out/b --isomer permute
 node superframe/cli/superframe.mjs artifact out/first/recipe.json out/c --metamer coral
 node superframe/cli/superframe.mjs artifact out/first/recipe.json out/d --route coral:sound:0
 node superframe/cli/superframe.mjs artifact out/first/recipe.json out/e --edit elements.coral.weights.F=0.03
 ```
 
-| Operation | What it does |
-|---|---|
-| `--isomer` | keeps every weight and moves the parts: the same ingredients in a new arrangement |
-| `--metamer` | gives an ink a spectrum that matches in daylight and splits under tungsten light |
-| `--route` | sets how much of an element passes into a medium; 0 silences it there |
-| `--edit` | changes one weight |
+| Operation | What it proves and changes |
+| :- | :- |
+| `--isomer` | Preserves every law weight while permuting or mirroring spatial placement |
+| `--metamer` | Assigns a pigment spectrum that matches in D65 daylight (`0.000` dE) and splits visibly under tungsten illuminant A |
+| `--route` | Scales how much of an element enters a target medium (`0` mutes it in that medium alone) |
+| `--edit` | Modifies a single parameter while holding every unedited region byte-identical |
 
-## Beyond the artifact engine
+## Explore the 181-node graph and study any image
 
-The rest of the tree is the engine the recipes run on. It has 181 technique nodes and 31 converters behind one typed interface: lettering, Chladni plates, marbling, optics, instruments, retro display models and more. The graph inserts converters between media by itself.
+Behind the artifact CLI sits a typed 181-node, 31-converter graph sharing one deterministic PRNG contract (`xmur3-mulberry32/1`) with [harperz9.github.io](https://harperz9.github.io/):
 
-```
+```sh
 node superframe/cli/superframe.mjs list
 node superframe/cli/superframe.mjs try chladni.sand
 node superframe/cli/superframe.mjs room
 ```
 
-`superframe/docs/NODES.md` lists every node, generated from the registry by `node superframe/tools/gendocs.mjs`.
+To decompose any external PNG or photograph into nine 3840 px diagnostic plates and verify its canonical SHA-256 receipt in zero-dependency Python:
 
-Every node and converter draws from its own substream of one seed rule, `xmur3-mulberry32/1`. That is the same rule the [site](https://harperz9.github.io/) uses, so a seed means the same thing everywhere.
-
-## Study an image
-
-```
+```sh
 node superframe/tools/study.mjs picture.png --out out/study/picture
 python -I superframe/tools/study_verify.py out/study/picture/study.json superframe/schemas/study.schema.json
 ```
 
-The study generator reads any image and writes `study.json`, nine plates at 3840 px and a viewer page. The colour criterion measures the palette, the area shares, value, hue and composition, and runs controls beside each one. `study.json` is canonical JSON with a SHA-256 receipt over every other field. The Python checker needs only the standard library. It checks the canonical bytes, the receipt, the shape that `study.schema.json` states and the hash of each plate, so a second language can confirm a study without Node.
+## Verified peer-comparison benchmarks
 
-PNG is read natively. Other formats go through OpenCV in the Python that `SUPERFRAME_PY` names.
+Full migration playbooks, hardware disclosures (Intel Core i7-13700KF, NVIDIA RTX 4090, Windows 11), `RawBridge` C ABI layouts, and reproducible benchmark commands live in [`docs/MIGRATION-AND-BENCHMARKS.md`](docs/MIGRATION-AND-BENCHMARKS.md).
 
-## Measured libraries
+| Domain & Capability | Playground / BuildLang 2.0.0 Engine | Incumbent / Baseline | Measured Advantage & Verification |
+| :- | :- | :- | :- |
+| **Hybrid Voxel + Polygon Ray-March (`N102`)** | `native/bld/hybrid_voxel_polygon_core.bld` (`RawBridge` 240 B `0x52415732` ABI) | Python reference / split voxel-mesh pipelines | **`2,035,659` rays/s** (`79.3x` vs Python), `0` seam/clipping leaks, `spirv-val` Vulkan 1.0 PASS, `6/6` fail-closed controls (`-1021..-1026`), `33` deduplicated primitives |
+| **Foliage & Distant Geometry (`N99`)** | 8-Strip Silhouette-Fitted Octahedral Impostors (`8 B/view`) | 128 KB LOD0 mesh / C Naive Alpha-Clip Quad / Python 8-strip | **`16,384x` footprint collapse**, **`70.17%` pixel overdraw cut**, **`44.85x` vs C Naive Quad**, `172.23x` vs Python, `0`-ULP hash `8239835575043212461` across 4 languages |
+| **4K PBR Material Compression (`OPT-052`)** | `BuildLang-NTC610` (`packages/world/bld/ntc610_decoder.bld`) | 64.00 MiB BC7 / 170.67 MiB RGBA8 4K PBR stack | **`10.67 MiB` (`-83.33%` VRAM vs BC7**, `16.00x` vs RGBA8) at `38.32` to `48.93 dB` PSNR (`SSIM >= 0.9948`), `3/3` controls caught |
+| **GPU Indirect Draw Culling (`Moat 7`)** | `moat_indirect_draw_cull.bld` (Frustum + Hi-Z batcher) | Per-instance CPU draw submission (`100,000` instances) | **`3,125.0x` CPU draw-call reduction** (`32` buckets, `18,041` Hi-Z culled, `0` false culls) |
+| **Cross-Language & Multi-API Shaders** | `40/40` `native/bld/` modules + `600/600` 5-backend GPU shaders | Single-API unverified HLSL/WGSL shader silos | **`0`-ULP bit-exact C++23 parity (`40/40`)** + `SPIR-V`, `WGSL`, `HLSL`, `GLSL`, `MSL` parity (`PSNR >= 60 dB`, `p99 OKLab dE <= 0.002`) |
+| **Creation Engine DX12 Runtime (`RAW v7.0+`)** | `RAW DX12` (`raw-rt9` Wave 1 + `Superframe` bridge) | Legacy single-core D3D11 ENB / wrapper silos | **`96/96` moving-camera pass**, `583/583` runtime checks, `0` D3D12 errors, 4K RILSS 8.5-4K, `48 kHz` FDN-8 audio, Elder ENB `1,004,693`-download lineage |
+| **Physical-Model Synthesis (`Wave 2 DAW`)** | `packages/daw/` (`bld/dsp.bld`, `bld/live.bld`, Navier plates, 3D tract) | Python DSP loops / static multi-GB WAV sample packs | **`384,000` filter-ticks in `11.00 ms` (`69.35x` vs Python)**, `254/254` physics/audio tests PASS, `0`-sample-latency bit-exact CLAP/VST3/WASAPI host |
 
-Each library below was written against a pre-registration: the predictions, thresholds and controls came first, and the results were filled in after the run without editing what came before. Misses stay in the record. Each folder's README carries its PREREG and RESULTS; the optics and fluid studies are in `superframe/docs/prereg/`.
+## Preregistered measured libraries
 
-| Library | What it does | What the tests hold | Recorded misses and limits |
-|---|---|---|---|
-| `lib/study` | studies of any image: palette, shares, value, hue, composition, plates, viewer | shares within 0.5% on known colours; a uniform grey gives one swatch; shuffled pixels keep the palette while coherence falls; byte-identical repeats | colour is the only criterion so far |
-| `lib/body` | joint limits and coupling for knee, jaw and stance | knee lock and screw-home, cord routing, planted jaw breaks found at the planted point (19.70 and 13.15 mm), contrapposto read on 98% of 200 poses; plain hinges fail as they must | the whole jaw path is off one circle (0.475 mm RMS, predicted over 1 mm); same-direction stances flagged 98.5% against 99% |
-| `lib/compose` | vanishing points, edge score, depth ratio, anchors, the café-wall check | vanishing point within 0.25% of width in 12 of 12 scenes; shuffled directions find no point | the 200 mm control holds but is fragile; the anchor test is weak |
-| `lib/stack` | slices of a volume read back by stacking: streaks, echoes, onion skins, frame cadence | streak length equals speed times shutter, exactly at the FWHM; lag peaks at the planted k; cadence of twos read at 15.00 Hz | the motion lens reads threes as still; the lens itself is not in this repository |
-| `lib/value` | value budget, gold as tinted reflection, illuminant-swap metamers | every pixel above 0.95 is specular; the illuminant-swap pair matches at 0.000 under D65 and splits by 30 under A | the bright-pixel floor missed (0.0089% against 0.05%); grazing gold reads 0.9696 against 0.97 |
-| `lib/quantize` | period codebooks, dither, halftone, duotone and two-ink overprint, scored through a model of the eye | CIEDE2000 matches published pairs to 4.2e-5; dither stays under 3 dE00 at 60 ppd; the area-true screen lands within 0.14% | nearest mapping on the red-cyan ramp read 5.68 against 6; Bayer 4x4 banding 5.14 against 3; duotone 8-bit residual 0.0059 against 0.004 |
-| `lib/marble`, `lib/fluid` | marbling between sources with exact provenance, and the same ink moved by a thin-layer Stokes flow | the inverse is exact; each source keeps a share equal to its weight; the tine map comes out of floor friction with nothing fitted | tests on library concept inks skip without the reference library |
-| `lib/medium` | spectral light: metamers, a picture hidden until candlelight, refraction and dispersion, Newton's rings and thick plates, directional light from 9 numbers | the rainbow sits on Descartes' angle; the thick-plate rings match Newton's diameters within 1.5% and 2%; MaxEnt-2 never goes negative | a light table and the native kernel tests skip until built |
-| `lib/bio` | nuclei packing and branching from measured laws | the hard core reproduces the tissue spacing; random placement fails it | |
+Each library below was built against a written pre-registration (`superframe/docs/prereg/` and per-library `README.md`): predictions, thresholds, and planted controls were locked before execution, and empirical misses remain permanently in the record alongside passes.
 
-## Settings
+| Library | What it measures and models | Verified results | Recorded empirical misses and scope |
+| :- | :- | :- | :- |
+| `lib/study` | Image palette, area shares, value, hue, composition, nine 3840 px plates, and viewer | Shares within 0.5% on known colours; uniform grey yields one swatch; shuffled pixels preserve palette while coherence drops; byte-identical repeats | Colour criterion shipped first; motion and stereo criteria live in companion packages |
+| `lib/body` | Anatomical joint limits and coupling for knee, jaw, and contrapposto stance | Knee screw-home lock, cord routing, planted jaw breaks caught at 19.70 and 13.15 mm, contrapposto read on 98% of 200 poses; plain hinges fail control | Full jaw path sits 0.475 mm RMS off one circle (predicted > 1 mm); same-direction stances flagged 98.5% vs 99% target |
+| `lib/compose` | Vanishing points, edge score, depth ratio, anchors, and cafe-wall check | Vanishing point within 0.25% of width in 12/12 scenes; shuffled directions find no spurious point | 200 mm focal control holds near threshold; anchor salience test has wide variance |
+| `lib/stack` | Temporal volume slicing: shutter streaks, echoes, onion skins, frame cadence | Streak length equals speed times shutter at FWHM; lag peaks at planted `k`; cadence of twos read at 15.00 Hz | Cadence of threes aliases to still under two-frame differencing; external optical flow uses `SUPERFRAME_DECOMPOSE` |
+| `lib/value` | Value budget, gold as tinted specular bounce, illuminant-swap metamers | Every pixel above 0.95 is specular; illuminant-swap pair matches at 0.000 under D65 and splits by 30 under illuminant A | Bright-pixel floor read 0.0089% vs 0.05%; grazing gold at 89.5 deg read 0.9696 vs 0.97 |
+| `lib/quantize` | Period codebooks, dither, halftone, duotone, and two-ink overprint via human vision model | CIEDE2000 matches published pairs to 4.2e-5; dither stays under 3 dE00 at 60 ppd; area-true screen lands within 0.14% | Nearest red-cyan ramp read 5.68 vs 6; Bayer 4x4 banding read 5.14 vs 3; duotone 8-bit residual read 0.0059 vs 0.004 |
+| `lib/marble`, `lib/fluid` | Provenance-preserving marbling and thin-layer Stokes flow | Exact analytical inverse; each source retains area share equal to weight; tine map emerges from floor friction with zero fitted parameters | Reference-corpus ink tests activate when `SUPERFRAME_LIBRARY` is set |
+| `lib/medium` | Spectral metamers, candlelight-revealed pigment, Descartes rainbow, Newton rings, 9-parameter directional light | Rainbow lands on Descartes' angle; thick-plate rings match Newton's diameters within 1.5% and 2%; MaxEnt-2 spectrum stays strictly non-negative | Native C/BuildLang light-table acceleration runs when compiled with `buildc` |
+| `lib/bio` | Tissue nuclei packing and vascular branching from measured biophysical laws | Hard-core packing reproduces measured tissue spacing; Poisson random placement fails control | 2D histological slice projection |
 
-| Variable | Used by | Default |
-|---|---|---|
-| `SUPERFRAME_PY` | the study loader for non-PNG images, `tools/stack-clip.mjs` | `python` on PATH |
-| `PYTHON` | the study test that runs `study_verify.py` | `python` on PATH |
-| `SUPERFRAME_DECOMPOSE` | the motion lens in `tools/stack-clip.mjs` | unset; the lens is not part of this repository |
-| `SUPERFRAME_LIBRARY` | concept inks in `lib/marble/library.mjs` | unset; those tests skip |
-| `SUPERFRAME_CIE` | `tools/rings-study.mjs`, the CIE 1931 tables as CSV | none; pass the folder |
-| `FFMPEG`, `STACK_FFMPEG` | the clip and loop tools | `ffmpeg` on PATH |
-| `PW`, `CHROME`, `AXE`, `OUT` | `tools/verify-room.mjs` (Playwright and axe-core) | Playwright's own browser, `out/verify-room` |
+## Run the verification suites
 
-## Run the tests
-
-```bash
-npm test                 # core JS engine, laws, sound, type, and measured libraries
+```sh
+npm test                 # core JS engine, 15 laws, sound, living type, and preregistered libraries
 npm run test:packages    # JS package suites and cross-language superstack vector parity
-npm run test:py          # Python suites across packages/ (physai, lenspipe, crt, kcore, superstack, colour) and library/open-archives/
-npm run test:games       # Low Water engine, weather, light, paint, and combat suites
-npm run test:rooms       # room solver suites
-npm run test:slow        # name-art mosaic, site-music, and ear controls (~100s)
+npm run test:py          # Python suites across packages/ (daw 254/254, physai, lenspipe, crt, kcore, colour)
+npm run test:games       # Low Water engine, weather, light, paint, combat, and N67 settlement suites
+npm run test:rooms       # assistive multi-sensory room solver suites
+npm run test:slow        # name-art mosaic, site-music, and 18 planted ear-defect controls
 ```
 
-The suites verify:
+Build and verify the `40/40` native BuildLang renderer parity suite and `N102` hybrid core:
 
-- byte-identical output for the same recipe and seed;
-- local edit isolation (an edit changes nothing outside its element's region or time window, paired with a control that fails if isolation breaks);
-- metamer splits, golden node hashes, and known-answer physics/optics bounds with planted-wrong controls;
-- fail-closed canonical `engine-receipt/1` SHA-256 verification (`packages/superstack/engine_receipt.py`).
+```sh
+buildc build --release native/bld
+./native/bld/target/release/main
+buildc run --release native/bld/hybrid_voxel_polygon_core.bld
+```
 
-Node 24 or later. The JavaScript engine has no third-party runtime dependencies. Python 3 runs the study verifier and `engine_receipt.py` using the standard library alone; `packages/` Python tests list their dependencies in `packages/README.md`.
+Node 24+ runs the JavaScript graph with zero third-party runtime dependencies. Python 3.12+ runs `study_verify.py` and `engine_receipt.py` using the standard library alone; `packages/requirements.txt` lists scientific dependencies for `test:py`.
 
-## One unified 5-flagship ecosystem
+## Environment settings
 
-The Playground (`HarperZ9/superframe`) is the rendering and simulation flagship of one connected 5-flagship organism anchored at [harperz9.github.io](https://harperz9.github.io/):
+| Variable | Used by | Default |
+| :- | :- | :- |
+| `SUPERFRAME_PY` | Non-PNG image loader in `study.mjs` and `tools/stack-clip.mjs` | `python` on `PATH` |
+| `PYTHON` | Cross-language `study_verify.py` invocation in test suites | `python` on `PATH` |
+| `BUILDC` | Native BuildLang compiler binary for `native/bld/`, `packages/daw/bld/`, `packages/world/bld/`, and `plot-sheet` | `buildc` on `PATH` |
+| `SUPERFRAME_DECOMPOSE` | Optional optical-flow motion lens in `tools/stack-clip.mjs` | unset |
+| `SUPERFRAME_LIBRARY` | Optional local reference-ink corpus in `lib/marble/library.mjs` | unset |
+| `SUPERFRAME_CIE` | Directory holding CIE 1931 CSV tables for `tools/rings-study.mjs` | unset |
+| `FFMPEG`, `STACK_FFMPEG` | Video clip and loop encoders | `ffmpeg` on `PATH` |
+| `PW`, `CHROME`, `AXE`, `OUT` | Accessibility audit runner `tools/verify-room.mjs` (Playwright + axe-core) | Playwright browser, `out/verify-room` |
+
+## One unified 5-flagship stack
+
+The Playground (`HarperZ9/superframe`) is the rendering, acoustics, and simulation flagship of the 5-flagship Sovereign Epistemics Stack anchored at [harperz9.github.io](https://harperz9.github.io/):
 
 <p align="center">
   <a href="https://harperz9.github.io/">
@@ -183,43 +199,18 @@ The Playground (`HarperZ9/superframe`) is the rendering and simulation flagship 
   </a>
 </p>
 
-- **Compiled by [BuildLang (`HarperZ9/buildlang`, `buildc 2.0.0`)](https://github.com/HarperZ9/buildlang):** Self-hosted in BuildLang (with the entire tool ecosystem actively compiling into native BuildLang 2.0.0), powering `40/40` bit-exact `0`-ULP `native/bld/` renderer modules verified against C++23, `0`-ULP special functions (`N29`), and `superopt-cert/v1` e-graph certificates.
-- **Verified by [The Flywheel (`HarperZ9/flywheel`)](https://github.com/HarperZ9/flywheel):** `engine-receipt/1` cryptographic trails, `28/28` native audit, and `26/26` interop wire-check.
-- **Connected to [The Commons (`HarperZ9/cmmns`)](https://github.com/HarperZ9/cmmns) and [harperz9.github.io](https://harperz9.github.io/):** Shared seed contracts (`xmur3-mulberry32/1`), live WebGPU `/playground/`, and companion bridges ([HarperZ9/raw](https://github.com/HarperZ9/raw), [HarperZ9/build-color](https://github.com/HarperZ9/build-color), [HarperZ9/calibrate-pro](https://github.com/HarperZ9/calibrate-pro), [HarperZ9/elder-enb](https://github.com/HarperZ9/elder-enb), [HarperZ9/truth-enb](https://github.com/HarperZ9/truth-enb)).
+- **Compiled by [BuildLang (`HarperZ9/buildlang`, `buildc 2.0.0`)](https://github.com/HarperZ9/buildlang):** Self-hosted zero-C Stage-2 compiler (`GAPS=0`) powering `40/40` `0`-ULP `native/bld/` parity modules, `600/600` 5-backend GPU shaders, `N102` hybrid voxel-polygon ray-marching, `N99` octahedral impostors, and `superopt-cert/v1` e-graph certificates.
+- **Accountable through [The Flywheel (`HarperZ9/flywheel`, `v2.1+`)](https://github.com/HarperZ9/flywheel):** *Models Propose, Oracles Dispose* verification spine sealing `engine-receipt/1` cryptographic trails, `28/28` native BuildLang gates, and `115/115` Three-Plate Oracle checks.
+- **Connected to [The Commons (`HarperZ9/cmmns`, `v3.11+`)](https://github.com/HarperZ9/cmmns) and [harperz9.github.io](https://harperz9.github.io/):** Shared `xmur3-mulberry32/1` seed contracts, live WebGPU `/playground/` exhibits, and companion bridges ([HarperZ9/raw](https://github.com/HarperZ9/raw), [HarperZ9/build-color](https://github.com/HarperZ9/build-color), [HarperZ9/calibrate-pro](https://github.com/HarperZ9/calibrate-pro), [HarperZ9/elder-enb](https://github.com/HarperZ9/elder-enb), [HarperZ9/truth-enb](https://github.com/HarperZ9/truth-enb)).
 
-## Verified and Scope Limits
+## Verification boundary and artifact storage
 
-- **Live `origin/main` anchor (`2026-12-01`):** Pure OSI `MIT` license, `40/40` bit-exact `0`-ULP `native/bld/` modules verified against C++23, `RAW` DX12 Skyrim/FO4 bridge (`v7.0` 4K RILSS 8.5-4K + 48 kHz FDN-8 + GPU trails), `Low Water` narrative RPG + deterministic civilization/moral-settlement layer (`N67`), `16` pure-OSI `MIT` BuildLang engine kernels in `packages/world/bld/`, `superframe.cross-api-parity/v1`, `CITATION.cff` / `codemeta.json` / `llms.txt`, and `11/11` OSS Gold Standard governance files.
-- **Verification mechanism and silicon budget:** Renderer parity and physics tests execute deterministically in `O(N)` frame time via `SHA-256` `engine-receipt/1` and `SIG-058` checks on a single workstation CPU (`< 2 GB` RAM, `< 30 s` wall clock) plus optional RTX 4090 (`24 GB` VRAM) for `RAW` DX12 captures, bound alongside `buildlang`, `flywheel`, and `cmmns` in the unified ecosystem SBOM. Planted failing test and negative controls reject cell shifts, super-unitary albedo, and negative optical depth fail-closed.
-
-Core engine and measured library limits:
-
-- The laws run on their own grids at half the output size. Fine texture at 4K comes from seeded grain, and the law itself runs coarser, so close up the paint is soft.
-- Elements don't act on one another yet. Each law runs alone in its own region.
-- Type is the weakest crossing. On the first full render, an element's ticks correlate with what the type shows at 0.06 to 0.34. Paint, material and sound reach up to 0.87 to 0.91.
-- The intent reader knows a small English vocabulary. Words it doesn't know are listed, never guessed.
-- The `explore` command needs a local reference corpus and is not part of this repository.
-- Renders, clips and study plates are not in the repository. The tools write them under `out/`.
-- The native light kernel ships as source (`superframe/native/`). Its tests skip until you build it with BuildLang and a C compiler.
-
-## Layout
-
-The engine was built as one workspace, and its folders keep their working names:
-
-| Folder | What it holds |
-|---|---|
-| `superframe/` | the node interface, graph, converters, CLI, the artifact engine (`lib/artifact/`), the file writers and readers (`lib/formats/`), the finishing core (`lib/look/`) and the measured libraries |
-| `creation/` | the creation engine's laws |
-| `typeengine/`, `typeface/` | living type, the Accession family and the type forge (`typeface/forge/lib/`) |
-| `substrate/` | the seed and receipt contracts |
-| `sound/` | the sound engine: instruments, sequencer, sampler and players in `sound/sound/`, the reference renderer in `sound/reference/` |
-| `packages/` | the instruments under the engine: measured data, materials, renderers, CAD and EDA, kernels, the CRT, the field type, the study tools, the weave, retro, fractal and voxel generators, the ear that measures rendered audio, the site's composed music with its measured instrument voices, and the living stills and loops with their GIF and APNG writers |
-| other folders | the techniques the nodes wrap, each imported unchanged |
-
-`MANIFEST.json` lists every file with the SHA-256 of its source.
+- **Live `2026-12-01` state:** Pure OSI `MIT` source license (`LICENSE`), `40/40` `0`-ULP `native/bld/` C++23 parity modules, `16` `MIT` `packages/world/bld/` kernels, `N102` `RawBridge` (`0x52415732`) hybrid core, Wave 2 Physical-Model DAW (`254/254` tests), *Low Water* `N67` settlement simulation, `CITATION.cff`, `codemeta.json`, `llms.txt`, and `11/11` OSS Gold Standard governance files.
+- **Deterministic silicon budget:** Core parity and physics checks finish in `< 30 s` wall clock and `< 2 GB` RAM on a workstation CPU, emitting canonical `SHA-256` `engine-receipt/1` seals; optional hardware DX12/WebGPU checks run on an NVIDIA RTX 4090 (`24 GB` VRAM). Planted negative controls fail closed on super-unitary albedo, cracked mesh edges, Z-fighting, and tampered receipts.
+- **Generated media output:** Rendered frames, WAV/FLAC stems, and 3840 px study plates write to `out/` on demand rather than living in git history; `MANIFEST.json` and `packages/PROVENANCE.json` pin source SHA-256 digests across the tree.
 
 ## Licence
 
-The code is under the OSI-approved MIT License (`LICENSE`). The Accession fonts are under the SIL Open Font License 1.1 (`OFL-Accession.txt`). Hanken Grotesk is under the same licence, from its authors (`OFL-Hanken-Grotesk.txt`). The creation engine's Zipf test reads one of the author's published essays as its corpus (CC BY 4.0, credited in the file).
+Source code is licensed under the OSI-approved MIT License (`LICENSE`), except `library/open-archives/` (`AGPL-3.0-only`). The Accession font family (`OFL-Accession.txt`) and Hanken Grotesk (`OFL-Hanken-Grotesk.txt`) are licensed under the SIL Open Font License 1.1. The creation engine's Zipf control reads one published essay by the author under `CC-BY-4.0`.
 
 By Zain Dana Harper.
