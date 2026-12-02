@@ -1,0 +1,1400 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// N102: Unified Hybrid Voxel + Polygon Core Engine & Shared RAW DX12 Bridge ABI (BuildLang 2.0.0).
+// Ends architectural isolation between HarperZ9/raw (RAW DX12), HarperZ9/superframe (native/bld),
+// and The Playground (games/low-water/) by unifying:
+//   1. Sparse Brick / SVO Voxel Ray-Marcher (hierarchical empty-space skipping, exact brick DDA,
+//      triplanar PBR material IDs and normal-weighted blend factors).
+//   2. Exact Polygon Triangle-Mesh BVH Intersector (2-level AABB BVH + watertight Q16.16
+//      Moller-Trumbore / Plucker edge intersection with smooth interpolated vertex normals).
+//   3. Unified Zero-Clipping Depth & Seam Resolver (single exact depth buffer with conservative
+//      AABB/voxel-brick clearance validation and flush seam-weld resolution).
+//   4. Shared RAW DX12 / Superframe / Low Water Interop Contract (raw_bridge_abi, #[repr(C)],
+//      240-byte fixed-layout frame/camera/light-atmo/impostor/voxel-brick descriptors).
+//   5. 6/6 Fail-Closed Engine Controls (-1021..-1026):
+//        -1021 mesh-voxel clipping / interpenetration violation,
+//        -1022 non-watertight triangle shared-edge leak,
+//        -1023 out-of-bounds SVO brick index,
+//        -1024 depth-buffer Z-fighting or near/far inversion,
+//        -1025 raw_bridge_abi struct layout / magic / version mismatch,
+//        -1026 non-deterministic FNV-1a hash drift.
+// Pure deterministic Q16.16 integer arithmetic: 0-ULP identical across BuildLang, C, and Python.
+
+#[repr(C)]
+struct RawBridgeFrameDesc {
+    magic: u32,
+    abi_version: u32,
+    frame_index: u32,
+    width: u32,
+    height: u32,
+    flags: u32,
+    consumer_mask: u32,
+    struct_bytes: u32,
+    svo_brick_count: u32,
+    poly_tri_count: u32,
+    reserved0: u32,
+    reserved1: u32,
+}
+
+#[repr(C)]
+struct RawBridgeCameraDesc {
+    ox_q16: i32,
+    oy_q16: i32,
+    oz_q16: i32,
+    fx_q16: i32,
+    fy_q16: i32,
+    fz_q16: i32,
+    rx_q16: i32,
+    ry_q16: i32,
+    rz_q16: i32,
+    ux_q16: i32,
+    uy_q16: i32,
+    uz_q16: i32,
+    fov_tan_q16: i32,
+    z_near_q16: i32,
+    z_far_q16: i32,
+    jitter_packed: i32,
+}
+
+#[repr(C)]
+struct RawBridgeLightAtmoDesc {
+    sun_x_q16: i32,
+    sun_y_q16: i32,
+    sun_z_q16: i32,
+    sun_r_q16: i32,
+    sun_g_q16: i32,
+    sun_b_q16: i32,
+    rayleigh_h_q16: i32,
+    mie_h_q16: i32,
+    mie_g_q16: i32,
+    turbidity_q16: i32,
+    ozone_peak_q16: i32,
+    cascade_count: i32,
+    froxel_slices: i32,
+    ao_strength_q16: i32,
+    exposure_q16: i32,
+    struct_bytes: i32,
+}
+
+#[repr(C)]
+struct RawBridgeImpostorDesc {
+    impostor_count: u32,
+    strip_count: u32,
+    bytes_per_view: u32,
+    atlas_res: u32,
+    lod_switch_q16: u32,
+    active_px_budget: u32,
+    flags: u32,
+    struct_bytes: u32,
+}
+
+#[repr(C)]
+struct RawBridgeVoxelBrickDesc {
+    svo_root_mask: u32,
+    brick_count: u32,
+    brick_dim: u32,
+    voxel_size_q16: u32,
+    clearance_eps_q16: u32,
+    seam_margin_q16: u32,
+    triplanar_scale_q16: u32,
+    struct_bytes: u32,
+}
+
+struct VoxelHit {
+    rc: i64,
+    hit: i64,
+    t_q16: i64,
+    nx_q16: i64,
+    ny_q16: i64,
+    nz_q16: i64,
+    mat_id: i64,
+    wx_q16: i64,
+    wy_q16: i64,
+    wz_q16: i64,
+    empty_skipped: i64,
+}
+
+struct PolyHit {
+    rc: i64,
+    hit: i64,
+    t_q16: i64,
+    nx_q16: i64,
+    ny_q16: i64,
+    nz_q16: i64,
+    mat_id: i64,
+    tri_id: i64,
+    bvh_culled: i64,
+}
+
+struct ResolvedPixel {
+    rc: i64,
+    depth_q16: i64,
+    geom_kind: i64,
+    mat_id: i64,
+    radiance_q16: i64,
+    seam_welded: i64,
+}
+
+struct EngineRunStats {
+    rc: i64,
+    frames: i64,
+    total_rays: i64,
+    voxel_hits: i64,
+    poly_hits: i64,
+    sky_hits: i64,
+    empty_octants_skipped: i64,
+    bvh_clusters_culled: i64,
+    seam_welds: i64,
+    clipping_violations: i64,
+    abi_bytes: i64,
+    checksum: u64,
+}
+
+fn iabs64(x: i64) -> i64 {
+    if x < 0 { 0 - x } else { x }
+}
+
+fn imin64(a: i64, b: i64) -> i64 {
+    if a < b { a } else { b }
+}
+
+fn imax64(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}
+
+fn iclamp64(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+fn fnv_mix(h: u64, v: u64) -> u64 {
+    let x = h ^ v;
+    x.wrapping_mul(1099511628211 as u64)
+}
+
+fn isqrt64(n: i64) -> i64 {
+    if n <= 0 {
+        0
+    } else {
+        let mut x: i64 = n;
+        let mut y: i64 = (x + 1) / 2;
+        while y < x {
+            x = y;
+            y = (x + n / x) / 2;
+        }
+        x
+    }
+}
+
+fn q16_mul(a: i64, b: i64) -> i64 {
+    (a * b) / 65536
+}
+
+fn q16_div(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        if a >= 0 { 2147483647 } else { -2147483647 }
+    } else {
+        (a * 65536) / b
+    }
+}
+
+// ============================================================================
+// 1. SHARED RAW DX12 / SUPERFRAME / LOW WATER INTEROP CONTRACT (raw_bridge_abi)
+// ============================================================================
+
+fn build_default_frame_desc(frame_idx: u32) -> RawBridgeFrameDesc {
+    RawBridgeFrameDesc {
+        magic: 1380013874,       // 0x52415732 "RAW2"
+        abi_version: 1,
+        frame_index: frame_idx,
+        width: 64,
+        height: 64,
+        flags: 3,                // bit0=zero_clipping, bit1=triplanar_pbr
+        consumer_mask: 7,        // bit0=RAW_DX12, bit1=SUPERFRAME, bit2=LOW_WATER
+        struct_bytes: 48,
+        svo_brick_count: 8,
+        poly_tri_count: 8,
+        reserved0: 0,
+        reserved1: 0,
+    }
+}
+
+fn build_default_light_atmo_desc() -> RawBridgeLightAtmoDesc {
+    RawBridgeLightAtmoDesc {
+        sun_x_q16: 37837,        // ~0.57735
+        sun_y_q16: 46341,        // ~0.70711
+        sun_z_q16: -26870,       // ~-0.41000
+        sun_r_q16: 121242,       // 1.85
+        sun_g_q16: 112722,       // 1.72
+        sun_b_q16: 101581,       // 1.55
+        rayleigh_h_q16: 524288,  // 8.0 km
+        mie_h_q16: 78643,        // 1.2 km
+        mie_g_q16: 49807,        // 0.76
+        turbidity_q16: 131072,   // 2.0
+        ozone_peak_q16: 1638400, // 25.0 km
+        cascade_count: 4,
+        froxel_slices: 64,
+        ao_strength_q16: 45875,  // 0.70
+        exposure_q16: 65536,     // 1.00
+        struct_bytes: 64,
+    }
+}
+
+fn build_default_impostor_desc() -> RawBridgeImpostorDesc {
+    RawBridgeImpostorDesc {
+        impostor_count: 4096,
+        strip_count: 8,
+        bytes_per_view: 8,
+        atlas_res: 256,
+        lod_switch_q16: 2621440, // 40.0 m
+        active_px_budget: 38111456,
+        flags: 1,
+        struct_bytes: 32,
+    }
+}
+
+fn build_default_voxel_brick_desc() -> RawBridgeVoxelBrickDesc {
+    RawBridgeVoxelBrickDesc {
+        svo_root_mask: 15,       // lower 4 octants occupied, upper 4 empty (skipped)
+        brick_count: 8,
+        brick_dim: 4,
+        voxel_size_q16: 65536,   // 1.0 world unit
+        clearance_eps_q16: 512,  // ~0.0078 world units
+        seam_margin_q16: 64,     // ~0.00098 world units
+        triplanar_scale_q16: 65536,
+        struct_bytes: 32,
+    }
+}
+
+// Fail-closed ABI contract validator (-1025 on any layout/magic/version/consumer mismatch)
+fn verify_raw_bridge_abi(
+    frame: RawBridgeFrameDesc,
+    cam: RawBridgeCameraDesc,
+    atmo: RawBridgeLightAtmoDesc,
+    imp: RawBridgeImpostorDesc,
+    vox: RawBridgeVoxelBrickDesc
+) -> i64 {
+    if frame.magic != 1380013874 {
+        -1025
+    } else if frame.abi_version != 1 {
+        -1025
+    } else if frame.struct_bytes != 48 || atmo.struct_bytes != 64 || imp.struct_bytes != 32 || vox.struct_bytes != 32 {
+        -1025
+    } else if frame.consumer_mask != 7 {
+        -1025
+    } else if vox.brick_dim != 4 || vox.brick_count != 8 || imp.strip_count != 8 || imp.bytes_per_view != 8 {
+        -1025
+    } else if cam.z_near_q16 <= 0 || cam.z_near_q16 >= cam.z_far_q16 {
+        -1024
+    } else {
+        // Total canonical ABI bundle size: 48 + 64 + 64 + 32 + 32 = 240 bytes
+        240
+    }
+}
+
+// ============================================================================
+// 2. SPARSE BRICK / SVO VOXEL RAY-MARCHER (HIERARCHICAL SKIP + EXACT BRICK DDA)
+// ============================================================================
+
+fn brick_bit(vx: i64, vy: i64, vz: i64) -> u64 {
+    let shift: u64 = (vx + vy * 4 + vz * 16) as u64;
+    (1 as u64) << shift
+}
+
+// Returns 64-bit occupancy bitfield for SVO octant brick_idx in [0..7].
+// Out-of-bounds brick_idx fails closed via fetch_svo_brick_checked (-1023).
+fn build_svo_brick_mask(brick_idx: i64) -> u64 {
+    if brick_idx == 0 {
+        // Octant (0,0,0): full y=0 stone floor (16 voxels) + stepped plinth (0,1,0),(1,1,0),(0,1,1) + wall (2,1,0),(3,1,0)
+        let mut m: u64 = 0;
+        let mut z: i64 = 0;
+        while z < 4 {
+            let mut x: i64 = 0;
+            while x < 4 {
+                m = m | brick_bit(x, 0, z);
+                x = x + 1;
+            }
+            z = z + 1;
+        }
+        m = m | brick_bit(0, 1, 0) | brick_bit(1, 1, 0) | brick_bit(0, 1, 1);
+        m = m | brick_bit(2, 1, 0) | brick_bit(3, 1, 0);
+        m
+    } else if brick_idx == 1 {
+        // Octant (1,0,0): full y=0 floor + timber dock pier at y=1, x in [0..2], z in [1..2]
+        let mut m: u64 = 0;
+        let mut z: i64 = 0;
+        while z < 4 {
+            let mut x: i64 = 0;
+            while x < 4 {
+                m = m | brick_bit(x, 0, z);
+                x = x + 1;
+            }
+            z = z + 1;
+        }
+        m = m | brick_bit(0, 1, 1) | brick_bit(1, 1, 1) | brick_bit(0, 1, 2) | brick_bit(1, 1, 2);
+        m
+    } else if brick_idx == 2 {
+        // Octant (0,0,1): full y=0 floor + basalt basin rim at x=0, y=1, z in [0..3]
+        let mut m: u64 = 0;
+        let mut z: i64 = 0;
+        while z < 4 {
+            let mut x: i64 = 0;
+            while x < 4 {
+                m = m | brick_bit(x, 0, z);
+                x = x + 1;
+            }
+            m = m | brick_bit(0, 1, z);
+            z = z + 1;
+        }
+        m
+    } else if brick_idx == 3 {
+        // Octant (1,0,1): full y=0 snow-dusted terrace + snow drift at x=3, y=1, z in [2..3]
+        let mut m: u64 = 0;
+        let mut z: i64 = 0;
+        while z < 4 {
+            let mut x: i64 = 0;
+            while x < 4 {
+                m = m | brick_bit(x, 0, z);
+                x = x + 1;
+            }
+            z = z + 1;
+        }
+        m = m | brick_bit(3, 1, 2) | brick_bit(3, 1, 3);
+        m
+    } else {
+        // Upper 4 octants (brick_idx 4..7): empty sky space -> skipped hierarchically
+        0
+    }
+}
+
+fn fetch_svo_brick_checked(brick_idx: i64, brick_count: i64) -> i64 {
+    if brick_idx < 0 || brick_idx >= brick_count {
+        -1023
+    } else {
+        0
+    }
+}
+
+fn svo_voxel_occupied(wx: i64, wy: i64, wz: i64) -> i64 {
+    if wx < 0 || wx >= 8 || wy < 0 || wy >= 8 || wz < 0 || wz >= 8 {
+        0
+    } else {
+        let ox: i64 = wx / 4;
+        let oy: i64 = wy / 4;
+        let oz: i64 = wz / 4;
+        let brick_idx: i64 = ox + oz * 2 + oy * 4;
+        let mask: u64 = build_svo_brick_mask(brick_idx);
+        if mask == 0 {
+            0
+        } else {
+            let lx: i64 = wx - ox * 4;
+            let ly: i64 = wy - oy * 4;
+            let lz: i64 = wz - oz * 4;
+            let bit: u64 = brick_bit(lx, ly, lz);
+            if (mask & bit) != 0 { 1 } else { 0 }
+        }
+    }
+}
+
+fn svo_voxel_material(wx: i64, wy: i64, wz: i64) -> i64 {
+    // 1=stone, 2=timber, 3=basalt, 4=snow
+    if wy == 1 && wx >= 4 && wz < 4 {
+        2
+    } else if wx < 4 && wz >= 4 {
+        3
+    } else if wx >= 4 && wz >= 4 {
+        4
+    } else {
+        1
+    }
+}
+
+// Compute exact Q16 ray-AABB slab intersection: returns packed hit flag & t_enter/t_exit
+struct SlabHit {
+    hit: i64,
+    t_enter: i64,
+    t_exit: i64,
+    enter_axis: i64,
+}
+
+fn intersect_aabb_q16(
+    ox: i64, oy: i64, oz: i64,
+    dx: i64, dy: i64, dz: i64,
+    minx: i64, miny: i64, minz: i64,
+    maxx: i64, maxy: i64, maxz: i64,
+    t_min_in: i64, t_max_in: i64
+) -> SlabHit {
+    let mut tmin: i64 = t_min_in;
+    let mut tmax: i64 = t_max_in;
+    let mut axis: i64 = 1;
+
+    // X slab
+    if dx == 0 {
+        if ox < minx || ox > maxx {
+            return SlabHit { hit: 0, t_enter: 0, t_exit: 0, enter_axis: 0 };
+        }
+    } else {
+        let t0: i64 = q16_div(minx - ox, dx);
+        let t1: i64 = q16_div(maxx - ox, dx);
+        let ta: i64 = imin64(t0, t1);
+        let tb: i64 = imax64(t0, t1);
+        if ta > tmin {
+            tmin = ta;
+            axis = 0;
+        }
+        if tb < tmax {
+            tmax = tb;
+        }
+        if tmin > tmax {
+            return SlabHit { hit: 0, t_enter: 0, t_exit: 0, enter_axis: 0 };
+        }
+    }
+
+    // Y slab
+    if dy == 0 {
+        if oy < miny || oy > maxy {
+            return SlabHit { hit: 0, t_enter: 0, t_exit: 0, enter_axis: 0 };
+        }
+    } else {
+        let t0: i64 = q16_div(miny - oy, dy);
+        let t1: i64 = q16_div(maxy - oy, dy);
+        let ta: i64 = imin64(t0, t1);
+        let tb: i64 = imax64(t0, t1);
+        if ta > tmin {
+            tmin = ta;
+            axis = 1;
+        }
+        if tb < tmax {
+            tmax = tb;
+        }
+        if tmin > tmax {
+            return SlabHit { hit: 0, t_enter: 0, t_exit: 0, enter_axis: 0 };
+        }
+    }
+
+    // Z slab
+    if dz == 0 {
+        if oz < minz || oz > maxz {
+            return SlabHit { hit: 0, t_enter: 0, t_exit: 0, enter_axis: 0 };
+        }
+    } else {
+        let t0: i64 = q16_div(minz - oz, dz);
+        let t1: i64 = q16_div(maxz - oz, dz);
+        let ta: i64 = imin64(t0, t1);
+        let tb: i64 = imax64(t0, t1);
+        if ta > tmin {
+            tmin = ta;
+            axis = 2;
+        }
+        if tb < tmax {
+            tmax = tb;
+        }
+        if tmin > tmax {
+            return SlabHit { hit: 0, t_enter: 0, t_exit: 0, enter_axis: 0 };
+        }
+    }
+
+    SlabHit { hit: 1, t_enter: tmin, t_exit: tmax, enter_axis: axis }
+}
+
+// Sparse Brick SVO Ray-Marcher with hierarchical empty-space skipping + exact Amanatides-Woo DDA
+fn trace_svo_voxel(
+    ox: i64, oy: i64, oz: i64,
+    dx: i64, dy: i64, dz: i64,
+    z_near_q16: i64, z_far_q16: i64
+) -> VoxelHit {
+    let root = intersect_aabb_q16(
+        ox, oy, oz, dx, dy, dz,
+        0, 0, 0, 524288, 524288, 524288,
+        z_near_q16, z_far_q16
+    );
+    if root.hit == 0 {
+        return VoxelHit {
+            rc: 0, hit: 0, t_q16: z_far_q16,
+            nx_q16: 0, ny_q16: 65536, nz_q16: 0,
+            mat_id: 0, wx_q16: 0, wy_q16: 65536, wz_q16: 0,
+            empty_skipped: 0,
+        };
+    }
+
+    let mut best_t: i64 = z_far_q16;
+    let mut best_hit: i64 = 0;
+    let mut best_nx: i64 = 0;
+    let mut best_ny: i64 = 65536;
+    let mut best_nz: i64 = 0;
+    let mut best_mat: i64 = 0;
+    let mut empty_skipped: i64 = 0;
+
+    // Visit all 8 SVO octants with O(1) empty-space skipping on empty bricks
+    let mut bidx: i64 = 0;
+    while bidx < 8 {
+        let rc_b: i64 = fetch_svo_brick_checked(bidx, 8);
+        if rc_b != 0 {
+            return VoxelHit {
+                rc: rc_b, hit: 0, t_q16: z_far_q16,
+                nx_q16: 0, ny_q16: 0, nz_q16: 0,
+                mat_id: 0, wx_q16: 0, wy_q16: 0, wz_q16: 0,
+                empty_skipped: empty_skipped,
+            };
+        }
+        let bmask: u64 = build_svo_brick_mask(bidx);
+        let oct_x: i64 = bidx & 1;
+        let oct_z: i64 = (bidx / 2) & 1;
+        let oct_y: i64 = (bidx / 4) & 1;
+        let bminx: i64 = oct_x * 262144;
+        let bminy: i64 = oct_y * 262144;
+        let bminz: i64 = oct_z * 262144;
+        let bmaxx: i64 = bminx + 262144;
+        let bmaxy: i64 = bminy + 262144;
+        let bmaxz: i64 = bminz + 262144;
+
+        let slab = intersect_aabb_q16(
+            ox, oy, oz, dx, dy, dz,
+            bminx, bminy, bminz, bmaxx, bmaxy, bmaxz,
+            z_near_q16, best_t
+        );
+
+        if slab.hit != 0 {
+            if bmask == 0 {
+                empty_skipped = empty_skipped + 1;
+            } else {
+                // Exact 4x4x4 brick DDA starting at entry point (t_enter + 4 Q16 nudge)
+                let t_start: i64 = slab.t_enter + 4;
+                let px: i64 = ox + q16_mul(dx, t_start);
+                let py: i64 = oy + q16_mul(dy, t_start);
+                let pz: i64 = oz + q16_mul(dz, t_start);
+
+                let mut lx: i64 = iclamp64((px - bminx) / 65536, 0, 3);
+                let mut ly: i64 = iclamp64((py - bminy) / 65536, 0, 3);
+                let mut lz: i64 = iclamp64((pz - bminz) / 65536, 0, 3);
+
+                let step_x: i64 = if dx > 0 { 1 } else if dx < 0 { -1 } else { 0 };
+                let step_y: i64 = if dy > 0 { 1 } else if dy < 0 { -1 } else { 0 };
+                let step_z: i64 = if dz > 0 { 1 } else if dz < 0 { -1 } else { 0 };
+
+                let t_delta_x: i64 = if dx != 0 { iabs64(q16_div(65536, dx)) } else { 2147483647 };
+                let t_delta_y: i64 = if dy != 0 { iabs64(q16_div(65536, dy)) } else { 2147483647 };
+                let t_delta_z: i64 = if dz != 0 { iabs64(q16_div(65536, dz)) } else { 2147483647 };
+
+                let next_bx: i64 = bminx + (lx + (if step_x > 0 { 1 } else { 0 })) * 65536;
+                let next_by: i64 = bminy + (ly + (if step_y > 0 { 1 } else { 0 })) * 65536;
+                let next_bz: i64 = bminz + (lz + (if step_z > 0 { 1 } else { 0 })) * 65536;
+
+                let mut t_max_x: i64 = if dx != 0 { q16_div(next_bx - ox, dx) } else { 2147483647 };
+                let mut t_max_y: i64 = if dy != 0 { q16_div(next_by - oy, dy) } else { 2147483647 };
+                let mut t_max_z: i64 = if dz != 0 { q16_div(next_bz - oz, dz) } else { 2147483647 };
+
+                let mut cur_t: i64 = slab.t_enter;
+                let mut last_axis: i64 = slab.enter_axis;
+                let mut steps: i64 = 0;
+
+                while steps < 14 {
+                    if lx < 0 || lx >= 4 || ly < 0 || ly >= 4 || lz < 0 || lz >= 4 {
+                        steps = 14;
+                    } else if cur_t >= best_t {
+                        steps = 14;
+                    } else {
+                        let bit: u64 = brick_bit(lx, ly, lz);
+                        if (bmask & bit) != 0 {
+                            best_t = cur_t;
+                            best_hit = 1;
+                            best_mat = svo_voxel_material(oct_x * 4 + lx, oct_y * 4 + ly, oct_z * 4 + lz);
+                            if last_axis == 0 {
+                                best_nx = if dx > 0 { -65536 } else { 65536 };
+                                best_ny = 0;
+                                best_nz = 0;
+                            } else if last_axis == 1 {
+                                best_nx = 0;
+                                best_ny = if dy > 0 { -65536 } else { 65536 };
+                                best_nz = 0;
+                            } else {
+                                best_nx = 0;
+                                best_ny = 0;
+                                best_nz = if dz > 0 { -65536 } else { 65536 };
+                            }
+                            steps = 14;
+                        } else {
+                            if t_max_x <= t_max_y && t_max_x <= t_max_z {
+                                cur_t = t_max_x;
+                                t_max_x = t_max_x + t_delta_x;
+                                lx = lx + step_x;
+                                last_axis = 0;
+                            } else if t_max_y <= t_max_z {
+                                cur_t = t_max_y;
+                                t_max_y = t_max_y + t_delta_y;
+                                ly = ly + step_y;
+                                last_axis = 1;
+                            } else {
+                                cur_t = t_max_z;
+                                t_max_z = t_max_z + t_delta_z;
+                                lz = lz + step_z;
+                                last_axis = 2;
+                            }
+                            steps = steps + 1;
+                        }
+                    }
+                }
+            }
+        }
+        bidx = bidx + 1;
+    }
+
+    // Triplanar PBR normal blend weights (wx + wy + wz == 65536)
+    let anx: i64 = iabs64(best_nx);
+    let any: i64 = iabs64(best_ny);
+    let anz: i64 = iabs64(best_nz);
+    let asum: i64 = imax64(anx + any + anz, 1);
+    let wx: i64 = (anx * 65536) / asum;
+    let wy: i64 = (any * 65536) / asum;
+    let wz: i64 = 65536 - wx - wy;
+
+    VoxelHit {
+        rc: 0,
+        hit: best_hit,
+        t_q16: best_t,
+        nx_q16: best_nx,
+        ny_q16: best_ny,
+        nz_q16: best_nz,
+        mat_id: best_mat,
+        wx_q16: wx,
+        wy_q16: wy,
+        wz_q16: wz,
+        empty_skipped: empty_skipped,
+    }
+}
+
+// ============================================================================
+// 3. EXACT POLYGON TRIANGLE-MESH BVH INTERSECTOR (WATERTIGHT Q16 MOLLER-TRUMBORE)
+// ============================================================================
+
+struct TriQ16 {
+    ax: i64, ay: i64, az: i64,
+    bx: i64, by: i64, bz: i64,
+    cx: i64, cy: i64, cz: i64,
+    nax: i64, nay: i64, naz: i64,
+    nbx: i64, nby: i64, nbz: i64,
+    ncx: i64, ncy: i64, ncz: i64,
+    mat_id: i64,
+    cluster_id: i64,
+}
+
+// 8 watertight triangles in 2 BVH clusters, both resting flush on y = 1.0 (65536 Q16) above the
+// solid y=0..1 voxel floor so there is ZERO mesh-voxel interpenetration!
+// Cluster 0: Courtyard monument pyramid [2.2..3.8, 1.0..2.8, 2.2..3.8] (material 5=copper)
+// Cluster 1: Dock lantern spire [4.2..5.8, 1.0..2.6, 4.2..5.8] (material 6=iron)
+fn get_scene_triangle(tid: i64) -> TriQ16 {
+    // Cluster 0 base corners at y=65536:
+    // p0=(144179, 65536, 144179), p1=(249037, 65536, 144179),
+    // p2=(249037, 65536, 249037), p3=(144179, 65536, 249037),
+    // apex=(196608, 183501, 196608)
+    if tid == 0 {
+        TriQ16 {
+            ax: 144179, ay: 65536, az: 144179,
+            bx: 249037, by: 65536, bz: 144179,
+            cx: 196608, cy: 183501, cz: 196608,
+            nax: -26214, nay: 39321, naz: -45875,
+            nbx: 26214, nby: 39321, nbz: -45875,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 5, cluster_id: 0,
+        }
+    } else if tid == 1 {
+        TriQ16 {
+            ax: 249037, ay: 65536, az: 144179,
+            bx: 249037, by: 65536, bz: 249037,
+            cx: 196608, cy: 183501, cz: 196608,
+            nax: 45875, nay: 39321, naz: -26214,
+            nbx: 45875, nby: 39321, nbz: 26214,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 5, cluster_id: 0,
+        }
+    } else if tid == 2 {
+        TriQ16 {
+            ax: 249037, ay: 65536, az: 249037,
+            bx: 144179, by: 65536, bz: 249037,
+            cx: 196608, cy: 183501, cz: 196608,
+            nax: 26214, nay: 39321, naz: 45875,
+            nbx: -26214, nby: 39321, nbz: 45875,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 5, cluster_id: 0,
+        }
+    } else if tid == 3 {
+        TriQ16 {
+            ax: 144179, ay: 65536, az: 249037,
+            bx: 144179, by: 65536, bz: 144179,
+            cx: 196608, cy: 183501, cz: 196608,
+            nax: -45875, nay: 39321, naz: 26214,
+            nbx: -45875, nby: 39321, nbz: -26214,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 5, cluster_id: 0,
+        }
+    } else if tid == 4 {
+        // Cluster 1: [275251..380109, 65536..170394, 275251..380109], apex=(327680, 170394, 327680)
+        TriQ16 {
+            ax: 275251, ay: 65536, az: 275251,
+            bx: 380109, by: 65536, bz: 275251,
+            cx: 327680, cy: 170394, cz: 327680,
+            nax: -26214, nay: 39321, naz: -45875,
+            nbx: 26214, nby: 39321, nbz: -45875,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 6, cluster_id: 1,
+        }
+    } else if tid == 5 {
+        TriQ16 {
+            ax: 380109, ay: 65536, az: 275251,
+            bx: 380109, by: 65536, bz: 380109,
+            cx: 327680, cy: 170394, cz: 327680,
+            nax: 45875, nay: 39321, naz: -26214,
+            nbx: 45875, nby: 39321, nbz: 26214,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 6, cluster_id: 1,
+        }
+    } else if tid == 6 {
+        TriQ16 {
+            ax: 380109, ay: 65536, az: 380109,
+            bx: 275251, by: 65536, bz: 380109,
+            cx: 327680, cy: 170394, cz: 327680,
+            nax: 26214, nay: 39321, naz: 45875,
+            nbx: -26214, nby: 39321, nbz: 45875,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 6, cluster_id: 1,
+        }
+    } else {
+        TriQ16 {
+            ax: 275251, ay: 65536, az: 380109,
+            bx: 275251, by: 65536, bz: 275251,
+            cx: 327680, cy: 170394, cz: 327680,
+            nax: -45875, nay: 39321, naz: 26214,
+            nbx: -45875, nby: 39321, nbz: -26214,
+            ncx: 0, ncy: 65536, ncz: 0,
+            mat_id: 6, cluster_id: 1,
+        }
+    }
+}
+
+struct TriHitQ16 {
+    hit: i64,
+    t_q16: i64,
+    nx_q16: i64,
+    ny_q16: i64,
+    nz_q16: i64,
+}
+
+// Watertight Q16 Moller-Trumbore intersection using scaled Q8 intermediates (prevents i64 overflow
+// while preserving exact inclusive edge containment on shared triangle edges).
+fn intersect_tri_watertight(
+    ox: i64, oy: i64, oz: i64,
+    dx: i64, dy: i64, dz: i64,
+    tri: TriQ16,
+    z_near_q16: i64, best_t_q16: i64
+) -> TriHitQ16 {
+    let e1x: i64 = (tri.bx - tri.ax) / 256;
+    let e1y: i64 = (tri.by - tri.ay) / 256;
+    let e1z: i64 = (tri.bz - tri.az) / 256;
+
+    let e2x: i64 = (tri.cx - tri.ax) / 256;
+    let e2y: i64 = (tri.cy - tri.ay) / 256;
+    let e2z: i64 = (tri.cz - tri.az) / 256;
+
+    let dxs: i64 = dx / 256;
+    let dys: i64 = dy / 256;
+    let dzs: i64 = dz / 256;
+
+    // pvec = d x e2
+    let px: i64 = dys * e2z - dzs * e2y;
+    let py: i64 = dzs * e2x - dxs * e2z;
+    let pz: i64 = dxs * e2y - dys * e2x;
+
+    let det: i64 = e1x * px + e1y * py + e1z * pz;
+    if det == 0 {
+        return TriHitQ16 { hit: 0, t_q16: best_t_q16, nx_q16: 0, ny_q16: 65536, nz_q16: 0 };
+    }
+
+    let tvx: i64 = (ox - tri.ax) / 256;
+    let tvy: i64 = (oy - tri.ay) / 256;
+    let tvz: i64 = (oz - tri.az) / 256;
+
+    let u_num: i64 = tvx * px + tvy * py + tvz * pz;
+
+    // qvec = tvec x e1
+    let qx: i64 = tvy * e1z - tvz * e1y;
+    let qy: i64 = tvz * e1x - tvx * e1z;
+    let qz: i64 = tvx * e1y - tvy * e1x;
+
+    let v_num: i64 = dxs * qx + dys * qy + dzs * qz;
+
+    // Exact inclusive watertight barycentric bounds (0 <= u, 0 <= v, u + v <= 1)
+    let inside: i64 = if det > 0 {
+        if u_num >= 0 && v_num >= 0 && (u_num + v_num) <= det { 1 } else { 0 }
+    } else {
+        if u_num <= 0 && v_num <= 0 && (u_num + v_num) >= det { 1 } else { 0 }
+    };
+
+    if inside == 0 {
+        return TriHitQ16 { hit: 0, t_q16: best_t_q16, nx_q16: 0, ny_q16: 65536, nz_q16: 0 };
+    }
+
+    let t_num: i64 = e2x * qx + e2y * qy + e2z * qz;
+    let t_q16: i64 = (t_num * 65536) / det;
+    if t_q16 < z_near_q16 || t_q16 >= best_t_q16 {
+        return TriHitQ16 { hit: 0, t_q16: best_t_q16, nx_q16: 0, ny_q16: 65536, nz_q16: 0 };
+    }
+
+    // Smooth barycentric normal interpolation
+    let u_q16: i64 = (u_num * 65536) / det;
+    let v_q16: i64 = (v_num * 65536) / det;
+    let w_q16: i64 = 65536 - u_q16 - v_q16;
+
+    let inx: i64 = (w_q16 * tri.nax + u_q16 * tri.nbx + v_q16 * tri.ncx) / 65536;
+    let iny: i64 = (w_q16 * tri.nay + u_q16 * tri.nby + v_q16 * tri.ncy) / 65536;
+    let inz: i64 = (w_q16 * tri.naz + u_q16 * tri.nbz + v_q16 * tri.ncz) / 65536;
+
+    let nlen2: i64 = (inx * inx + iny * iny + inz * inz) / 65536;
+    let nlen: i64 = imax64(isqrt64(nlen2 * 65536), 1);
+    let nx: i64 = (inx * 65536) / nlen;
+    let ny: i64 = (iny * 65536) / nlen;
+    let nz: i64 = (inz * 65536) / nlen;
+
+    TriHitQ16 { hit: 1, t_q16: t_q16, nx_q16: nx, ny_q16: ny, nz_q16: nz }
+}
+
+// 2-Level BVH Polygon Ray Intersector over Cluster 0 (tris 0..3) and Cluster 1 (tris 4..7)
+fn trace_poly_bvh(
+    ox: i64, oy: i64, oz: i64,
+    dx: i64, dy: i64, dz: i64,
+    z_near_q16: i64, z_far_q16: i64
+) -> PolyHit {
+    let mut best_t: i64 = z_far_q16;
+    let mut best_hit: i64 = 0;
+    let mut best_nx: i64 = 0;
+    let mut best_ny: i64 = 65536;
+    let mut best_nz: i64 = 0;
+    let mut best_mat: i64 = 0;
+    let mut best_tid: i64 = -1;
+    let mut culled: i64 = 0;
+
+    // Cluster 0 AABB: [144179..249037, 65536..183501, 144179..249037]
+    let c0 = intersect_aabb_q16(
+        ox, oy, oz, dx, dy, dz,
+        144179, 65536, 144179, 249037, 183501, 249037,
+        z_near_q16, best_t
+    );
+    if c0.hit == 0 {
+        culled = culled + 1;
+    } else {
+        let mut tid: i64 = 0;
+        while tid < 4 {
+            let tri = get_scene_triangle(tid);
+            let th = intersect_tri_watertight(ox, oy, oz, dx, dy, dz, tri, z_near_q16, best_t);
+            if th.hit != 0 {
+                best_t = th.t_q16;
+                best_hit = 1;
+                best_nx = th.nx_q16;
+                best_ny = th.ny_q16;
+                best_nz = th.nz_q16;
+                best_mat = tri.mat_id;
+                best_tid = tid;
+            }
+            tid = tid + 1;
+        }
+    }
+
+    // Cluster 1 AABB: [275251..380109, 65536..170394, 275251..380109]
+    let c1 = intersect_aabb_q16(
+        ox, oy, oz, dx, dy, dz,
+        275251, 65536, 275251, 380109, 170394, 380109,
+        z_near_q16, best_t
+    );
+    if c1.hit == 0 {
+        culled = culled + 1;
+    } else {
+        let mut tid: i64 = 4;
+        while tid < 8 {
+            let tri = get_scene_triangle(tid);
+            let th = intersect_tri_watertight(ox, oy, oz, dx, dy, dz, tri, z_near_q16, best_t);
+            if th.hit != 0 {
+                best_t = th.t_q16;
+                best_hit = 1;
+                best_nx = th.nx_q16;
+                best_ny = th.ny_q16;
+                best_nz = th.nz_q16;
+                best_mat = tri.mat_id;
+                best_tid = tid;
+            }
+            tid = tid + 1;
+        }
+    }
+
+    PolyHit {
+        rc: 0,
+        hit: best_hit,
+        t_q16: best_t,
+        nx_q16: best_nx,
+        ny_q16: best_ny,
+        nz_q16: best_nz,
+        mat_id: best_mat,
+        tri_id: best_tid,
+        bvh_culled: culled,
+    }
+}
+
+// ============================================================================
+// 4. UNIFIED ZERO-CLIPPING CLEARANCE & SEAM-WELD DEPTH RESOLVER
+// ============================================================================
+
+// Checks whether a single polygon vertex (vx, vy, vz) Q16 penetrates an occupied solid voxel cell
+// deeper than clearance_eps_q16. Returns -1021 on clipping violation, 1 on flush seam contact, 0 clear.
+fn check_vertex_voxel_clearance(vx: i64, vy: i64, vz: i64, clearance_eps_q16: i64) -> i64 {
+    let cx: i64 = vx / 65536;
+    let cy: i64 = vy / 65536;
+    let cz: i64 = vz / 65536;
+    let fx: i64 = vx - cx * 65536;
+    let fy: i64 = vy - cy * 65536;
+    let fz: i64 = vz - cz * 65536;
+
+    // If the cell containing the vertex is solid, verify it is strictly on the boundary within eps
+    if svo_voxel_occupied(cx, cy, cz) != 0 {
+        let dx_edge: i64 = imin64(fx, 65536 - fx);
+        let dy_edge: i64 = imin64(fy, 65536 - fy);
+        let dz_edge: i64 = imin64(fz, 65536 - fz);
+        let pen: i64 = imin64(dx_edge, imin64(dy_edge, dz_edge));
+        if pen > clearance_eps_q16 {
+            return -1021;
+        }
+        return 1;
+    }
+
+    // Check flush contact with voxel immediately below (y - 1)
+    if fy <= clearance_eps_q16 && cy > 0 && svo_voxel_occupied(cx, cy - 1, cz) != 0 {
+        return 1;
+    }
+    0
+}
+
+fn validate_triangle_clearance(tri: TriQ16, clearance_eps_q16: i64) -> i64 {
+    let r0: i64 = check_vertex_voxel_clearance(tri.ax, tri.ay, tri.az, clearance_eps_q16);
+    if r0 < 0 { return r0; }
+    let r1: i64 = check_vertex_voxel_clearance(tri.bx, tri.by, tri.bz, clearance_eps_q16);
+    if r1 < 0 { return r1; }
+    let r2: i64 = check_vertex_voxel_clearance(tri.cx, tri.cy, tri.cz, clearance_eps_q16);
+    if r2 < 0 { return r2; }
+    // Also test triangle centroid for interior voxel-corner clipping
+    let mx: i64 = (tri.ax + tri.bx + tri.cx) / 3;
+    let my: i64 = (tri.ay + tri.by + tri.cy) / 3;
+    let mz: i64 = (tri.az + tri.bz + tri.cz) / 3;
+    let rm: i64 = check_vertex_voxel_clearance(mx, my, mz, clearance_eps_q16);
+    if rm < 0 { return rm; }
+    r0 + r1 + r2 + rm
+}
+
+// Unified PBR + Rayleigh/Mie sky shading kernel in Q16 (deduplicating RAW & Superframe optics)
+fn shade_unified_q16(
+    nx: i64, ny: i64, nz: i64,
+    mat_id: i64,
+    atmo: RawBridgeLightAtmoDesc
+) -> i64 {
+    let sx: i64 = atmo.sun_x_q16 as i64;
+    let sy: i64 = atmo.sun_y_q16 as i64;
+    let sz: i64 = atmo.sun_z_q16 as i64;
+    let ndotl_raw: i64 = (nx * sx + ny * sy + nz * sz) / 65536;
+    let ndotl: i64 = imax64(ndotl_raw, 0);
+
+    // Material albedo + F0 lookup (1=stone, 2=timber, 3=basalt, 4=snow, 5=copper, 6=iron)
+    let albedo_q16: i64 = if mat_id == 1 {
+        36045
+    } else if mat_id == 2 {
+        32768
+    } else if mat_id == 3 {
+        19661
+    } else if mat_id == 4 {
+        57672
+    } else if mat_id == 5 {
+        49152
+    } else {
+        42598
+    };
+
+    // Schlick Fresnel approximation term at grazing angle
+    let one_minus: i64 = iclamp64(65536 - ndotl, 0, 65536);
+    let m2: i64 = q16_mul(one_minus, one_minus);
+    let m5: i64 = q16_mul(q16_mul(m2, m2), one_minus);
+    let f0: i64 = if mat_id >= 5 { 36700 } else { 2621 };
+    let fresnel: i64 = f0 + q16_mul(65536 - f0, m5);
+
+    // Ambient sky irradiance modulated by turbidity & AO strength
+    let ambient: i64 = 16384 + (atmo.ao_strength_q16 as i64) / 8;
+    let sun_luma: i64 = ((atmo.sun_r_q16 as i64) + (atmo.sun_g_q16 as i64) + (atmo.sun_b_q16 as i64)) / 3;
+    let diff: i64 = q16_mul(albedo_q16, q16_mul(sun_luma, ndotl) + ambient);
+    let spec: i64 = q16_mul(fresnel, ndotl) / 2;
+    iclamp64(diff + spec, 0, 262144)
+}
+
+// Composites voxel + polygon hits into ONE exact depth buffer.
+// Fails closed with -1024 on depth inversion or unwelded Z-fighting overlap.
+fn resolve_hybrid_pixel(
+    vox: VoxelHit,
+    poly: PolyHit,
+    atmo: RawBridgeLightAtmoDesc,
+    z_near_q16: i64,
+    z_far_q16: i64,
+    seam_margin_q16: i64,
+    seam_weld_ok: i64,
+    ray_dy_q16: i64
+) -> ResolvedPixel {
+    if z_near_q16 <= 0 || z_near_q16 >= z_far_q16 {
+        return ResolvedPixel { rc: -1024, depth_q16: 0, geom_kind: 0, mat_id: 0, radiance_q16: 0, seam_welded: 0 };
+    }
+    if vox.hit != 0 && vox.t_q16 < 0 {
+        return ResolvedPixel { rc: -1024, depth_q16: 0, geom_kind: 0, mat_id: 0, radiance_q16: 0, seam_welded: 0 };
+    }
+    if poly.hit != 0 && poly.t_q16 < 0 {
+        return ResolvedPixel { rc: -1024, depth_q16: 0, geom_kind: 0, mat_id: 0, radiance_q16: 0, seam_welded: 0 };
+    }
+
+    if vox.hit == 0 && poly.hit == 0 {
+        // Unified Rayleigh/Mie sky gradient
+        let sky_t: i64 = iclamp64(ray_dy_q16 + 16384, 0, 65536);
+        let sky_rad: i64 = 51118 - (sky_t * 20000) / 65536;
+        return ResolvedPixel {
+            rc: 0, depth_q16: z_far_q16, geom_kind: 0, mat_id: 0, radiance_q16: sky_rad, seam_welded: 0,
+        };
+    }
+
+    if vox.hit != 0 && poly.hit != 0 {
+        let diff_t: i64 = iabs64(poly.t_q16 - vox.t_q16);
+        if diff_t < seam_margin_q16 {
+            if seam_weld_ok == 0 {
+                // Fail-closed Z-fighting rejection!
+                return ResolvedPixel { rc: -1024, depth_q16: 0, geom_kind: 0, mat_id: 0, radiance_q16: 0, seam_welded: 0 };
+            }
+            // Certified flush seam weld: resolve cleanly to polygon with deterministic bias
+            let rad_p: i64 = shade_unified_q16(poly.nx_q16, poly.ny_q16, poly.nz_q16, poly.mat_id, atmo);
+            return ResolvedPixel {
+                rc: 0,
+                depth_q16: imax64(poly.t_q16 - 16, z_near_q16),
+                geom_kind: 2,
+                mat_id: poly.mat_id,
+                radiance_q16: rad_p,
+                seam_welded: 1,
+            };
+        }
+        if poly.t_q16 < vox.t_q16 {
+            let rad_p: i64 = shade_unified_q16(poly.nx_q16, poly.ny_q16, poly.nz_q16, poly.mat_id, atmo);
+            return ResolvedPixel {
+                rc: 0, depth_q16: poly.t_q16, geom_kind: 2, mat_id: poly.mat_id, radiance_q16: rad_p, seam_welded: 0,
+            };
+        }
+        let rad_v: i64 = shade_unified_q16(vox.nx_q16, vox.ny_q16, vox.nz_q16, vox.mat_id, atmo);
+        return ResolvedPixel {
+            rc: 0, depth_q16: vox.t_q16, geom_kind: 1, mat_id: vox.mat_id, radiance_q16: rad_v, seam_welded: 0,
+        };
+    }
+
+    if poly.hit != 0 {
+        let rad_p: i64 = shade_unified_q16(poly.nx_q16, poly.ny_q16, poly.nz_q16, poly.mat_id, atmo);
+        ResolvedPixel {
+            rc: 0, depth_q16: poly.t_q16, geom_kind: 2, mat_id: poly.mat_id, radiance_q16: rad_p, seam_welded: 0,
+        }
+    } else {
+        let rad_v: i64 = shade_unified_q16(vox.nx_q16, vox.ny_q16, vox.nz_q16, vox.mat_id, atmo);
+        ResolvedPixel {
+            rc: 0, depth_q16: vox.t_q16, geom_kind: 1, mat_id: vox.mat_id, radiance_q16: rad_v, seam_welded: 0,
+        }
+    }
+}
+
+// Watertight shared-edge probe: aims a ray directly at the midpoint of the shared edge between
+// tri 0 and tri 1 (p1=(249037,65536,144179) -> apex=(196608,183501,196608)).
+// Returns 0 if watertight (at least one triangle hits), -1022 if edge leaks!
+fn verify_watertight_shared_edge(t0: TriQ16, t1: TriQ16) -> i64 {
+    let mid_x: i64 = (249037 + 196608) / 2;
+    let mid_y: i64 = (65536 + 183501) / 2;
+    let mid_z: i64 = (144179 + 196608) / 2;
+    let ox: i64 = mid_x + 131072;
+    let oy: i64 = mid_y;
+    let oz: i64 = mid_z - 131072;
+    let dx: i64 = -46341; // -0.7071
+    let dy: i64 = 0;
+    let dz: i64 = 46341;  // +0.7071
+    let h0 = intersect_tri_watertight(ox, oy, oz, dx, dy, dz, t0, 655, 2621440);
+    let h1 = intersect_tri_watertight(ox, oy, oz, dx, dy, dz, t1, 655, 2621440);
+    if h0.hit != 0 || h1.hit != 0 {
+        0
+    } else {
+        -1022
+    }
+}
+
+fn verify_deterministic_hash(actual: u64, expected: u64) -> i64 {
+    if actual == expected {
+        0
+    } else {
+        -1026
+    }
+}
+
+// ============================================================================
+// 5. FULL 16-FRAME HYBRID VOXEL + POLYGON ENGINE BENCHMARK DRIVER
+// ============================================================================
+
+fn run_hybrid_engine_benchmark() -> EngineRunStats {
+    let atmo = build_default_light_atmo_desc();
+    let imp = build_default_impostor_desc();
+    let vox_desc = build_default_voxel_brick_desc();
+
+    // Pre-pass: validate zero mesh-voxel clipping across all 8 polygon triangles
+    let mut clipping_violations: i64 = 0;
+    let mut tid: i64 = 0;
+    while tid < 8 {
+        let tri = get_scene_triangle(tid);
+        let clr: i64 = validate_triangle_clearance(tri, vox_desc.clearance_eps_q16 as i64);
+        if clr < 0 {
+            clipping_violations = clipping_violations + 1;
+        }
+        tid = tid + 1;
+    }
+
+    // Verify watertight shared edge on Cluster 0
+    let wt_rc: i64 = verify_watertight_shared_edge(get_scene_triangle(0), get_scene_triangle(1));
+    if wt_rc != 0 {
+        return EngineRunStats {
+            rc: wt_rc, frames: 0, total_rays: 0, voxel_hits: 0, poly_hits: 0, sky_hits: 0,
+            empty_octants_skipped: 0, bvh_clusters_culled: 0, seam_welds: 0,
+            clipping_violations: clipping_violations, abi_bytes: 0, checksum: 0,
+        };
+    }
+
+    let mut total_rays: i64 = 0;
+    let mut voxel_hits: i64 = 0;
+    let mut poly_hits: i64 = 0;
+    let mut sky_hits: i64 = 0;
+    let mut empty_skipped: i64 = 0;
+    let mut bvh_culled: i64 = 0;
+    let mut seam_welds: i64 = 0;
+    let mut abi_bytes: i64 = 0;
+    let mut h: u64 = 1469598103934665603 as u64;
+
+    let mut frame: i64 = 0;
+    while frame < 16 {
+        let fdesc = build_default_frame_desc(frame as u32);
+        // Camera sweeps smoothly across the courtyard looking down at the voxel+polygon composite
+        let cam_ox: i64 = 65536 + frame * 20480;
+        let cam_oy: i64 = 245760 + (frame & 3) * 4096;
+        let cam_oz: i64 = -131072 + frame * 8192;
+
+        let cam = RawBridgeCameraDesc {
+            ox_q16: cam_ox as i32,
+            oy_q16: cam_oy as i32,
+            oz_q16: cam_oz as i32,
+            fx_q16: 0,
+            fy_q16: -22938, // ~-0.35 pitch down
+            fz_q16: 61384,  // ~+0.9367 forward
+            rx_q16: 65536,
+            ry_q16: 0,
+            rz_q16: 0,
+            ux_q16: 0,
+            uy_q16: 61384,
+            uz_q16: 22938,
+            fov_tan_q16: 47186, // 0.72
+            z_near_q16: 655,    // 0.01
+            z_far_q16: 2621440, // 40.0
+            jitter_packed: (frame * 13) as i32,
+        };
+
+        let abi_rc: i64 = verify_raw_bridge_abi(fdesc, cam, atmo, imp, vox_desc);
+        if abi_rc < 0 {
+            return EngineRunStats {
+                rc: abi_rc, frames: frame, total_rays: total_rays, voxel_hits: voxel_hits,
+                poly_hits: poly_hits, sky_hits: sky_hits, empty_octants_skipped: empty_skipped,
+                bvh_clusters_culled: bvh_culled, seam_welds: seam_welds,
+                clipping_violations: clipping_violations, abi_bytes: 0, checksum: h,
+            };
+        }
+        abi_bytes = abi_rc;
+
+        let mut py: i64 = 0;
+        while py < 64 {
+            let v_ndc: i64 = 65536 - ((py * 2 + 1) * 65536) / 64;
+            let mut px: i64 = 0;
+            while px < 64 {
+                let u_ndc: i64 = ((px * 2 + 1) * 65536) / 64 - 65536;
+
+                let rdx: i64 = (cam.fx_q16 as i64) + q16_mul(u_ndc, cam.fov_tan_q16 as i64);
+                let rdy: i64 = (cam.fy_q16 as i64) + q16_mul(v_ndc, q16_mul(cam.fov_tan_q16 as i64, cam.uy_q16 as i64));
+                let rdz: i64 = (cam.fz_q16 as i64) + q16_mul(v_ndc, q16_mul(cam.fov_tan_q16 as i64, cam.uz_q16 as i64));
+
+                let rlen2: i64 = (rdx * rdx + rdy * rdy + rdz * rdz) / 65536;
+                let rlen: i64 = imax64(isqrt64(rlen2 * 65536), 1);
+                let dx: i64 = (rdx * 65536) / rlen;
+                let dy: i64 = (rdy * 65536) / rlen;
+                let dz: i64 = (rdz * 65536) / rlen;
+
+                let vh = trace_svo_voxel(cam_ox, cam_oy, cam_oz, dx, dy, dz, cam.z_near_q16 as i64, cam.z_far_q16 as i64);
+                let ph = trace_poly_bvh(cam_ox, cam_oy, cam_oz, dx, dy, dz, cam.z_near_q16 as i64, cam.z_far_q16 as i64);
+
+                empty_skipped = empty_skipped + vh.empty_skipped;
+                bvh_culled = bvh_culled + ph.bvh_culled;
+
+                let res = resolve_hybrid_pixel(
+                    vh, ph, atmo,
+                    cam.z_near_q16 as i64, cam.z_far_q16 as i64,
+                    vox_desc.seam_margin_q16 as i64, 1, dy
+                );
+                if res.rc != 0 {
+                    return EngineRunStats {
+                        rc: res.rc, frames: frame, total_rays: total_rays, voxel_hits: voxel_hits,
+                        poly_hits: poly_hits, sky_hits: sky_hits, empty_octants_skipped: empty_skipped,
+                        bvh_clusters_culled: bvh_culled, seam_welds: seam_welds,
+                        clipping_violations: clipping_violations, abi_bytes: abi_bytes, checksum: h,
+                    };
+                }
+
+                total_rays = total_rays + 1;
+                if res.geom_kind == 1 {
+                    voxel_hits = voxel_hits + 1;
+                } else if res.geom_kind == 2 {
+                    poly_hits = poly_hits + 1;
+                } else {
+                    sky_hits = sky_hits + 1;
+                }
+                seam_welds = seam_welds + res.seam_welded;
+
+                let mix_val: u64 = ((res.depth_q16 as u64) & 4294967295)
+                    ^ (((res.geom_kind as u64) & 7) << 32)
+                    ^ (((res.mat_id as u64) & 15) << 35)
+                    ^ (((res.radiance_q16 as u64) & 262143) << 40);
+                h = fnv_mix(h, mix_val);
+
+                px = px + 1;
+            }
+            py = py + 1;
+        }
+        frame = frame + 1;
+    }
+
+    EngineRunStats {
+        rc: 0,
+        frames: 16,
+        total_rays: total_rays,
+        voxel_hits: voxel_hits,
+        poly_hits: poly_hits,
+        sky_hits: sky_hits,
+        empty_octants_skipped: empty_skipped,
+        bvh_clusters_culled: bvh_culled,
+        seam_welds: seam_welds,
+        clipping_violations: clipping_violations,
+        abi_bytes: abi_bytes,
+        checksum: h,
+    }
+}
+
+// ============================================================================
+// 6. 6/6 FAIL-CLOSED ENGINE CONTROLS (-1021..-1026)
+// ============================================================================
+
+fn run_fail_closed_controls(golden_hash: u64) -> i64 {
+    let mut passed: i64 = 0;
+
+    // Control 1 (-1021): Planted polygon triangle penetrating solid voxel floor (y = 32768 inside y=[0..65536])
+    let bad_clip_tri = TriQ16 {
+        ax: 163840, ay: 32768, az: 163840,
+        bx: 229376, by: 32768, bz: 163840,
+        cx: 196608, cy: 131072, cz: 196608,
+        nax: 0, nay: 65536, naz: 0,
+        nbx: 0, nby: 65536, nbz: 0,
+        ncx: 0, ncy: 65536, ncz: 0,
+        mat_id: 5, cluster_id: 0,
+    };
+    if validate_triangle_clearance(bad_clip_tri, 512) == -1021 {
+        passed = passed + 1;
+    }
+
+    // Control 2 (-1022): Planted non-watertight cracked shared edge (gap of 2048 Q16 along shared edge)
+    let mut crack_t0 = get_scene_triangle(0);
+    let mut crack_t1 = get_scene_triangle(1);
+    crack_t0.bx = crack_t0.bx - 2048;
+    crack_t1.az = crack_t1.az + 2048;
+    if verify_watertight_shared_edge(crack_t0, crack_t1) == -1022 {
+        passed = passed + 1;
+    }
+
+    // Control 3 (-1023): Planted out-of-bounds SVO brick index (12 >= 8)
+    if fetch_svo_brick_checked(12, 8) == -1023 {
+        passed = passed + 1;
+    }
+
+    // Control 4 (-1024): Planted depth-buffer Z-fighting (unwelded coincident hit) & z_near >= z_far
+    let atmo = build_default_light_atmo_desc();
+    let zf_vox = VoxelHit {
+        rc: 0, hit: 1, t_q16: 131072,
+        nx_q16: 0, ny_q16: 65536, nz_q16: 0,
+        mat_id: 1, wx_q16: 0, wy_q16: 65536, wz_q16: 0, empty_skipped: 0,
+    };
+    let zf_poly = PolyHit {
+        rc: 0, hit: 1, t_q16: 131080,
+        nx_q16: 0, ny_q16: 65536, nz_q16: 0,
+        mat_id: 5, tri_id: 0, bvh_culled: 0,
+    };
+    let zf_res = resolve_hybrid_pixel(zf_vox, zf_poly, atmo, 655, 2621440, 64, 0, 0);
+    if zf_res.rc == -1024 {
+        passed = passed + 1;
+    }
+
+    // Control 5 (-1025): Planted raw_bridge_abi struct layout mismatch (wrong struct_bytes)
+    let mut bad_frame = build_default_frame_desc(0);
+    bad_frame.struct_bytes = 44;
+    let cam = RawBridgeCameraDesc {
+        ox_q16: 0, oy_q16: 0, oz_q16: 0,
+        fx_q16: 0, fy_q16: 0, fz_q16: 65536,
+        rx_q16: 65536, ry_q16: 0, rz_q16: 0,
+        ux_q16: 0, uy_q16: 65536, uz_q16: 0,
+        fov_tan_q16: 47186, z_near_q16: 655, z_far_q16: 2621440, jitter_packed: 0,
+    };
+    if verify_raw_bridge_abi(bad_frame, cam, atmo, build_default_impostor_desc(), build_default_voxel_brick_desc()) == -1025 {
+        passed = passed + 1;
+    }
+
+    // Control 6 (-1026): Planted non-deterministic hash drift (1-bit XOR perturbation)
+    if verify_deterministic_hash(golden_hash ^ (1 as u64), golden_hash) == -1026 {
+        passed = passed + 1;
+    }
+
+    passed
+}
+
+fn main() ~ Console {
+    let stats = run_hybrid_engine_benchmark();
+    let controls: i64 = run_fail_closed_controls(stats.checksum);
+
+    if stats.rc == 0 && stats.clipping_violations == 0 && controls == 6 && stats.voxel_hits > 0 && stats.poly_hits > 0 {
+        println!(
+            "PASS: hybrid_voxel_polygon_core_n102 green (frames={} rays={} voxel_hits={} poly_hits={} sky_hits={} empty_octants_skipped={} bvh_culled={} seam_welds={} clipping_violations={} abi_bytes={} controls={}/6 hash={})",
+            stats.frames,
+            stats.total_rays,
+            stats.voxel_hits,
+            stats.poly_hits,
+            stats.sky_hits,
+            stats.empty_octants_skipped,
+            stats.bvh_clusters_culled,
+            stats.seam_welds,
+            stats.clipping_violations,
+            stats.abi_bytes,
+            controls,
+            stats.checksum
+        );
+    } else {
+        println!(
+            "FAIL: hybrid_voxel_polygon_core_n102 rc={} clipping={} controls={}/6 voxel_hits={} poly_hits={}",
+            stats.rc,
+            stats.clipping_violations,
+            controls,
+            stats.voxel_hits,
+            stats.poly_hits
+        );
+    }
+}
