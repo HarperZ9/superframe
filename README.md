@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="docs/media/banner-superframe.svg" alt="The Playground (Superframe): C++23 and BuildLang 2.0.0 rendering and simulation engine." width="100%">
+  <img src="docs/media/banner-superframe.png" alt="The Playground (Superframe): C++23 and BuildLang 2.0.0 rendering, simulation, and Wave 2 DAW engine." width="100%">
 </p>
 
 # Superframe (The Playground)
 
-The Playground is a C++23 + BuildLang 2.0.0 rendering and simulation engine (`40/40` bit-exact `0`-ULP `native/bld/` modules verified against C++23). Describe a piece in plain words and get it back across media from one seeded recipe: paint, living type, line drawings, relief materials, sound, and tactile patterns. Beside the seeded artifact engine, the same repository holds the C++23 GPU renderer, the `RAW` DX12 Skyrim/FO4 bridge (`v7.0` 4K RILSS 8.5-4K + 48 kHz FDN-8 + GPU trails), the `Low Water` narrative RPG + deterministic civilization/moral-settlement layer (`N67`), 6-DOF physical-AI and biomechanical tree simulation, ITU-R BT.2020/2100 spectral optics, sound, dynamic type, physics, and measured study tools.
+The Playground is a C++23 + BuildLang 2.0.0 (`GAPS=0`) rendering, simulation, and Wave 2 DAW engine (`40/40` bit-exact `0`-ULP `native/bld/` modules verified against C++23). Describe a piece in plain words and get it back across media from one seeded recipe: paint, living type, line drawings, relief materials, sound, and tactile patterns. Beside the seeded artifact engine, the same repository holds the C++23 GPU renderer (`N99` 8-Strip Octahedral Impostors with `70.17%` overdraw collapse), the `raw-rt9` Wave 1 / `RAW` DX12 Skyrim/FO4 bridge (`v7.0` 4K RILSS 8.5-4K + 48 kHz FDN-8 + GPU trails), the `Low Water` narrative RPG + deterministic civilization/moral-settlement layer (`N67`), 6-DOF physical-AI and biomechanical tree simulation, ITU-R BT.2020/2100 spectral optics, Wave 2 DAW physical-model audio, dynamic type, physics, and measured study tools.
 
 ## One-command install
 
@@ -179,7 +179,7 @@ The Playground (`HarperZ9/superframe`) is the rendering and simulation flagship 
 
 <p align="center">
   <a href="https://harperz9.github.io/">
-    <img src="docs/media/ecosystem-plate.svg" alt="Unified 5-Flagship Ecosystem Architecture: BuildLang 2.0.0, The Playground (Superframe), The Flywheel, The Commons (CMMNS), and harperz9.github.io" width="100%">
+    <img src="docs/media/ecosystem-showcase.png" alt="Engine-rendered 5-Flagship Exhibit: BuildLang 2.0.0, The Playground (Superframe), The Flywheel, The Commons (CMMNS), and harperz9.github.io" width="100%">
   </a>
 </p>
 
