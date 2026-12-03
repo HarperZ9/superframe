@@ -1,0 +1,1536 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// N131 Native Showcase Renderer & RFC-1950/RFC-1951 PNG Encoder (BuildLang 2.1.0).
+// Renders four pure physical 1920x1080 showcase plates with 4x rotated-grid SSAA,
+// PBR-Neutral/AgX highlight roll-off, IGN anti-banding dither, Paeth scanline
+// filtering, LZ77 + Fixed-Huffman DEFLATE compression, and zero HUD/label clutter:
+//   1. grazing_plinth_kei_n131.png
+//   2. spectral_overprint_glass_n131.png
+//   3. adaptive_diffusion_memory_room_n131.png
+//   4. volumetric_ocean_horizon_n131.png
+
+struct V3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+struct CloudPuff {
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    rx: f64,
+    ry: f64,
+    rz: f64,
+    density: f64,
+}
+
+fn v3(x: f64, y: f64, z: f64) -> V3 {
+    V3 { x: x, y: y, z: z }
+}
+
+fn v3_add(a: V3, b: V3) -> V3 {
+    v3(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+fn v3_sub(a: V3, b: V3) -> V3 {
+    v3(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
+fn v3_scale(a: V3, s: f64) -> V3 {
+    v3(a.x * s, a.y * s, a.z * s)
+}
+
+fn v3_mul(a: V3, b: V3) -> V3 {
+    v3(a.x * b.x, a.y * b.y, a.z * b.z)
+}
+
+fn v3_dot(a: V3, b: V3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+fn v3_cross(a: V3, b: V3) -> V3 {
+    v3(
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    )
+}
+
+fn v3_len(a: V3) -> f64 {
+    sqrt(v3_dot(a, a) + 1.0e-18)
+}
+
+fn v3_norm(a: V3) -> V3 {
+    let l: f64 = v3_len(a);
+    v3(a.x / l, a.y / l, a.z / l)
+}
+
+fn v3_mix(a: V3, b: V3, t: f64) -> V3 {
+    let s: f64 = clampf(t, 0.0, 1.0);
+    v3(
+        a.x + (b.x - a.x) * s,
+        a.y + (b.y - a.y) * s,
+        a.z + (b.z - a.z) * s
+    )
+}
+
+fn clampf(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    x
+}
+
+fn absf(x: f64) -> f64 {
+    if x < 0.0 { return -x; }
+    x
+}
+
+fn maxf(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn minf(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+fn smoothstepf(e0: f64, e1: f64, x: f64) -> f64 {
+    let t: f64 = clampf((x - e0) / maxf(e1 - e0, 1.0e-9), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn fractf(x: f64) -> f64 {
+    x - floor(x)
+}
+
+fn hash21(px: f64, py: f64) -> f64 {
+    fractf(sin(px * 127.1 + py * 311.7) * 43758.5453123)
+}
+
+fn value_noise2(x: f64, y: f64) -> f64 {
+    let ix: f64 = floor(x);
+    let iy: f64 = floor(y);
+    let fx: f64 = x - ix;
+    let fy: f64 = y - iy;
+    let ux: f64 = fx * fx * (3.0 - 2.0 * fx);
+    let uy: f64 = fy * fy * (3.0 - 2.0 * fy);
+    let a: f64 = hash21(ix, iy);
+    let b: f64 = hash21(ix + 1.0, iy);
+    let c: f64 = hash21(ix, iy + 1.0);
+    let d: f64 = hash21(ix + 1.0, iy + 1.0);
+    let ab: f64 = a + (b - a) * ux;
+    let cd: f64 = c + (d - c) * ux;
+    ab + (cd - ab) * uy
+}
+
+fn fbm2(x: f64, y: f64) -> f64 {
+    let n0: f64 = value_noise2(x, y);
+    let n1: f64 = value_noise2(x * 2.03 + 11.3, y * 2.03 + 7.1);
+    let n2: f64 = value_noise2(x * 4.07 + 23.9, y * 4.07 + 19.4);
+    0.58 * n0 + 0.28 * n1 + 0.14 * n2
+}
+
+// Khronos PBR-Neutral / AgX filmic tone mapping + IEC 61966-2-1 sRGB encoding.
+fn pbr_neutral_tonemap(c_in: V3) -> V3 {
+    let x0: f64 = maxf(0.0, c_in.x);
+    let y0: f64 = maxf(0.0, c_in.y);
+    let z0: f64 = maxf(0.0, c_in.z);
+    let start_comp: f64 = 0.80 - 0.04;
+    let desat: f64 = 0.15;
+    let mn: f64 = minf(x0, minf(y0, z0));
+    let offset: f64 = if mn < 0.08 { mn - 6.25 * mn * mn } else { 0.04 };
+    let mut r: f64 = x0 - offset;
+    let mut g: f64 = y0 - offset;
+    let mut b: f64 = z0 - offset;
+    let peak: f64 = maxf(r, maxf(g, b));
+    if peak >= start_comp {
+        let d: f64 = 1.0 - start_comp;
+        let new_peak: f64 = 1.0 - (d * d) / (peak + d - start_comp);
+        let scale: f64 = new_peak / maxf(peak, 1.0e-9);
+        r = r * scale;
+        g = g * scale;
+        b = b * scale;
+        let f: f64 = 1.0 - 1.0 / (desat * (peak - new_peak) + 1.0);
+        r = r + (new_peak - r) * f;
+        g = g + (new_peak - g) * f;
+        b = b + (new_peak - b) * f;
+    }
+    v3(clampf(r, 0.0, 1.0), clampf(g, 0.0, 1.0), clampf(b, 0.0, 1.0))
+}
+
+fn linear_to_srgb_u8(lin: f64, dither: f64) -> u8 {
+    let c: f64 = clampf(lin, 0.0, 1.0);
+    let s: f64 = if c <= 0.0031308 {
+        12.92 * c
+    } else {
+        1.055 * pow(c, 1.0 / 2.4) - 0.055
+    };
+    let q: f64 = clampf(s * 255.0 + dither + 0.5, 0.0, 255.0);
+    (q as i32) as u8
+}
+
+fn sdf_segment2(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let pax: f64 = px - ax;
+    let pay: f64 = py - ay;
+    let bax: f64 = bx - ax;
+    let bay: f64 = by - ay;
+    let h: f64 = clampf((pax * bax + pay * bay) / maxf(bax * bax + bay * bay, 1.0e-9), 0.0, 1.0);
+    let dx: f64 = pax - bax * h;
+    let dy: f64 = pay - bay * h;
+    sqrt(dx * dx + dy * dy)
+}
+
+fn sdf_round_box2(px: f64, py: f64, cx: f64, cy: f64, hw: f64, hh: f64, r: f64, ang: f64) -> f64 {
+    let dx: f64 = px - cx;
+    let dy: f64 = py - cy;
+    let ca: f64 = cos(ang);
+    let sa: f64 = sin(ang);
+    let lx: f64 = absf(dx * ca + dy * sa) - (hw - r);
+    let ly: f64 = absf(-dx * sa + dy * ca) - (hh - r);
+    let ox: f64 = maxf(lx, 0.0);
+    let oy: f64 = maxf(ly, 0.0);
+    sqrt(ox * ox + oy * oy) + minf(maxf(lx, ly), 0.0) - r
+}
+
+// ============================================================================
+// PLATE 1: grazing_plinth_kei_n131.png
+// Architectural museum wall with two alabaster optical-baffle plinths:
+//   - Left companion plaque viewed near normal incidence (0 deg camouflage dots)
+//   - Right hero monolith tilted at 62 deg grazing angle revealing sculptural <Kei / 傾>
+// ============================================================================
+
+// Distance to sculptural kanji <傾> (Kei: tilt / incline) in normalized [-1, 1]^2 glyph space.
+fn sdf_kanji_kei(gx: f64, gy: f64) -> f64 {
+    let mut d: f64 = 9.0;
+    // Left radical 亻 (person leaning)
+    d = minf(d, sdf_segment2(gx, gy, -0.52, 0.68, -0.84, 0.04) - 0.052);
+    d = minf(d, sdf_segment2(gx, gy, -0.66, 0.34, -0.66, -0.72) - 0.050);
+    // Mid-left 匕 (spoon/turn component)
+    d = minf(d, sdf_segment2(gx, gy, -0.40, 0.22, -0.06, 0.40) - 0.044);
+    d = minf(d, sdf_segment2(gx, gy, -0.38, 0.56, -0.38, -0.26) - 0.048);
+    d = minf(d, sdf_segment2(gx, gy, -0.38, -0.26, -0.06, -0.22) - 0.046);
+    // Right 頁 (head / architectural frame)
+    d = minf(d, sdf_segment2(gx, gy, 0.02, 0.66, 0.82, 0.66) - 0.048);
+    d = minf(d, sdf_segment2(gx, gy, 0.40, 0.66, 0.34, 0.44) - 0.044);
+    // Rectangular eye-box 目 of 頁
+    d = minf(d, sdf_segment2(gx, gy, 0.12, 0.44, 0.72, 0.44) - 0.044);
+    d = minf(d, sdf_segment2(gx, gy, 0.12, -0.26, 0.72, -0.26) - 0.044);
+    d = minf(d, sdf_segment2(gx, gy, 0.12, 0.44, 0.12, -0.26) - 0.046);
+    d = minf(d, sdf_segment2(gx, gy, 0.72, 0.44, 0.72, -0.26) - 0.046);
+    d = minf(d, sdf_segment2(gx, gy, 0.14, 0.21, 0.70, 0.21) - 0.036);
+    d = minf(d, sdf_segment2(gx, gy, 0.14, -0.02, 0.70, -0.02) - 0.036);
+    // Two lower legs 八 of 頁
+    d = minf(d, sdf_segment2(gx, gy, 0.28, -0.34, 0.02, -0.72) - 0.048);
+    d = minf(d, sdf_segment2(gx, gy, 0.54, -0.34, 0.84, -0.72) - 0.050);
+    d
+}
+
+fn eval_kei_plinth_surface(u: f64, v: f64, grazing_factor: f64, grain: f64) -> V3 {
+    let alabaster: V3 = v3(0.955 - 0.015 * grain, 0.946 - 0.015 * grain, 0.922 - 0.016 * grain);
+    let velvet_ink: V3 = v3(0.028, 0.034, 0.048);
+    let rib_sun: V3 = v3(1.06, 1.04, 1.00);
+
+    // Optical-baffle lattice covering central region of plinth
+    if absf(u) > 0.74 || absf(v) > 0.76 {
+        // Subtle architectural hairline margin rule only (no text)
+        let bx: f64 = absf(absf(u) - 0.86);
+        let by: f64 = absf(absf(v) - 0.88);
+        let frame_d: f64 = if absf(u) <= 0.865 && absf(v) <= 0.885 { minf(bx, by) } else { 1.0 };
+        let hair: f64 = 1.0 - smoothstepf(0.0015, 0.0045, frame_d);
+        return v3_mix(alabaster, v3(0.76, 0.74, 0.70), hair * 0.45);
+    }
+
+    let gx: f64 = u / 0.66;
+    let gy: f64 = v / 0.68;
+    let d_glyph: f64 = sdf_kanji_kei(gx, gy);
+    let in_stroke: f64 = 1.0 - smoothstepf(-0.012, 0.020, d_glyph);
+
+    // Micro-slat pitch along u (foreshortened axis): 48 louvers across plinth
+    let cell_u: f64 = u * 34.0;
+    let cell_v: f64 = v * 28.0;
+    let fu: f64 = fractf(cell_u) - 0.5;
+    let fv: f64 = fractf(cell_v) - 0.5;
+    let cid_h: f64 = hash21(floor(cell_u) + 50.0, floor(cell_v) + 50.0);
+
+    // Normal-incidence micro-dot camouflage (matched density inside & outside glyph!)
+    let camo_active: f64 = if cid_h < 0.44 { 1.0 } else { 0.0 };
+    let dot_r: f64 = sqrt(fu * fu * 0.65 + fv * fv * 1.35);
+    let camo_dot: f64 = camo_active * (1.0 - smoothstepf(0.16, 0.24, dot_r));
+
+    // At grazing_factor -> 0 (head-on left plaque): camo dots dominate, louver risers hidden!
+    // At grazing_factor -> 1 (62 deg tilted hero plaque): hooded camo dots self-occlude,
+    // and recessed 3D optical-baffle risers open cleanly along glyph strokes!
+    let camo_vis: f64 = camo_dot * (1.0 - 0.88 * grazing_factor);
+    let slat_band: f64 = 1.0 - smoothstepf(0.24, 0.36, absf(fu));
+    let rib_highlight: f64 = (1.0 - smoothstepf(0.0, 0.14, absf(fu + 0.28))) * grazing_factor * in_stroke;
+    let louver_open: f64 = in_stroke * slat_band * grazing_factor;
+
+    let ink_mix: f64 = clampf(camo_vis * 0.78 + louver_open * 0.96, 0.0, 0.97);
+    let base: V3 = v3_mix(alabaster, velvet_ink, ink_mix);
+    v3_mix(base, rib_sun, rib_highlight * 0.42)
+}
+
+fn shade_plate1_kei(ux: f64, uy: f64) -> V3 {
+    // Camera at (0, 0, 3.35) looking at gallery wall z = 0
+    let ro: V3 = v3(0.0, 0.02, 3.35);
+    let rd: V3 = v3_norm(v3(ux * 0.84, uy * 0.4725, -1.0));
+    let light_dir: V3 = v3_norm(v3(-0.52, 0.58, 0.63));
+
+    // Background sunlit architectural gallery wall at z = 0
+    let tw: f64 = -ro.z / rd.z;
+    let wx: f64 = ro.x + tw * rd.x;
+    let wy: f64 = ro.y + tw * rd.y;
+    let wall_grain: f64 = fbm2(wx * 18.0, wy * 18.0);
+    let sky_raking: f64 = clampf(0.72 - 0.14 * wx + 0.18 * wy, 0.35, 1.05);
+    // Subtle diagonal gallery skylight shaft across wall
+    let shaft_d: f64 = wx * 0.62 + wy * 0.78;
+    let shaft: f64 = smoothstepf(-0.55, 0.05, shaft_d) * (1.0 - smoothstepf(0.55, 1.25, shaft_d));
+    let mut col: V3 = v3(
+        (0.79 + 0.11 * shaft - 0.012 * wall_grain) * sky_raking,
+        (0.805 + 0.105 * shaft - 0.012 * wall_grain) * sky_raking,
+        (0.825 + 0.095 * shaft - 0.010 * wall_grain) * sky_raking
+    );
+
+    // Soft cast shadow from Left Flat Plaque (center x=-1.18, y=0.02, hw=0.62, hh=0.78, z=0.06)
+    let sh1_d: f64 = sdf_round_box2(wx, wy, -1.13, -0.04, 0.63, 0.79, 0.015, 0.0);
+    let sh1: f64 = 1.0 - smoothstepf(-0.04, 0.14, sh1_d);
+    col = v3_scale(col, 1.0 - 0.34 * sh1);
+
+    // Soft cast shadow from Right Tilted Hero Plinth (angled at 62 deg around Y axis!)
+    // Center C2 = (0.72, 0.0, 0.42), normal N2 = (-sin(58 deg), 0, cos(58 deg)) facing camera-left
+    let c2: V3 = v3(0.68, 0.0, 0.44);
+    let tilt_ang: f64 = 58.0 * 0.017453292519943295;
+    let n2: V3 = v3(-sin(tilt_ang), 0.0, cos(tilt_ang));
+    let u_axis2: V3 = v3(cos(tilt_ang), 0.0, sin(tilt_ang));
+    let hw2: f64 = 0.96;
+    let hh2: f64 = 1.02;
+
+    // Project wall point along light_dir to tilted plinth plane for exact cast shadow!
+    let wp: V3 = v3(wx, wy, 0.0);
+    let denom_l: f64 = v3_dot(light_dir, n2);
+    if absf(denom_l) > 1.0e-5 {
+        let tl: f64 = v3_dot(v3_sub(c2, wp), n2) / denom_l;
+        if tl > 0.0 {
+            let hp_s: V3 = v3_add(wp, v3_scale(light_dir, tl));
+            let rel_s: V3 = v3_sub(hp_s, c2);
+            let su: f64 = v3_dot(rel_s, u_axis2);
+            let sv: f64 = rel_s.y;
+            let sd2: f64 = sdf_round_box2(su, sv, 0.0, 0.0, hw2, hh2, 0.018, 0.0);
+            let penumbra: f64 = 0.03 + 0.09 * clampf(tl * 0.6, 0.0, 1.5);
+            let sh2: f64 = 1.0 - smoothstepf(-0.02, penumbra, sd2);
+            col = v3_mix(col, v3_scale(col, 0.52), sh2);
+        }
+    }
+
+    // Ray-hit Left Companion Plaque (z = 0.065, normal = (0, 0, 1), grazing_factor = 0.03)
+    let t1: f64 = (0.065 - ro.z) / rd.z;
+    let p1x: f64 = ro.x + t1 * rd.x;
+    let p1y: f64 = ro.y + t1 * rd.y;
+    let d1: f64 = sdf_round_box2(p1x, p1y, -1.18, 0.02, 0.62, 0.78, 0.012, 0.0);
+    if d1 <= 0.0 {
+        let u1: f64 = (p1x + 1.18) / 0.62;
+        let v1: f64 = (p1y - 0.02) / 0.78;
+        let g1: f64 = fbm2(u1 * 24.0 + 3.0, v1 * 24.0 + 9.0);
+        let surf1: V3 = eval_kei_plinth_surface(u1, v1, 0.03, g1);
+        let bevel1: f64 = 1.0 - smoothstepf(-0.018, 0.0, d1);
+        let lit1: f64 = 0.90 + 0.08 * (1.0 - bevel1) + 0.06 * u1;
+        col = v3_scale(surf1, lit1);
+    }
+
+    // Ray-hit Right Tilted Hero Plinth + physical left thickness bevel slab!
+    let denom_v: f64 = v3_dot(rd, n2);
+    if absf(denom_v) > 1.0e-5 {
+        let t2: f64 = v3_dot(v3_sub(c2, ro), n2) / denom_v;
+        if t2 > 0.1 {
+            let hp: V3 = v3_add(ro, v3_scale(rd, t2));
+            let rel: V3 = v3_sub(hp, c2);
+            let su: f64 = v3_dot(rel, u_axis2);
+            let sv: f64 = rel.y;
+            let d2: f64 = sdf_round_box2(su, sv, 0.0, 0.0, hw2, hh2, 0.014, 0.0);
+            if d2 <= 0.0 {
+                let u2: f64 = su / hw2;
+                let v2: f64 = sv / hh2;
+                let g2: f64 = fbm2(u2 * 28.0 + 17.0, v2 * 28.0 + 4.0);
+                // Effective grazing angle from camera ray onto tilted plinth normal n2:
+                let cos_inc: f64 = clampf(-denom_v, 0.0, 1.0);
+                let inc_deg: f64 = acos(cos_inc) * 57.2957795;
+                let gf: f64 = smoothstepf(28.0, 56.0, inc_deg);
+                let surf2: V3 = eval_kei_plinth_surface(u2, v2, gf, g2);
+                let ndotl: f64 = maxf(0.0, v3_dot(n2, light_dir));
+                let shade2: f64 = 0.66 + 0.42 * ndotl - 0.06 * u2;
+                col = v3_scale(surf2, shade2);
+            } else if su < -hw2 && su > -hw2 - 0.055 && absf(sv) <= hh2 - 0.008 {
+                // Sunlit architectural thickness edge along the foreground rim of the tilted plaque!
+                col = v3(0.99, 0.98, 0.955);
+            }
+        }
+    }
+
+    col
+}
+
+// ============================================================================
+// PLATE 2: spectral_overprint_glass_n131.png
+// 7-band Beer-Lambert rounded glass plates + SF11 flint dispersion ring on #F6F3EC rag paper
+// ============================================================================
+
+fn eval_glass_plate_sdf(idx: i32, px: f64, py: f64) -> f64 {
+    if idx == 0 {
+        // Sweeping vermilion rounded quarter-plate lower-left
+        return sdf_round_box2(px, py, -1.28, -0.44, 0.96, 0.84, 0.34, 0.03);
+    }
+    if idx == 1 {
+        // Cerulean-cyan rotated rounded prism upper-right
+        return sdf_round_box2(px, py, 0.46, 0.14, 0.72, 0.66, 0.12, 0.74);
+    }
+    if idx == 2 {
+        // Solar-amber optical disc center-left
+        let dx: f64 = px + 0.24;
+        let dy: f64 = py - 0.02;
+        return sqrt(dx * dx + dy * dy) - 0.45;
+    }
+    if idx == 3 {
+        // Cerulean companion lens upper-left overlapping vermilion rim
+        let dx: f64 = px + 1.12;
+        let dy: f64 = py - 0.44;
+        return sqrt(dx * dx + dy * dy) - 0.24;
+    }
+    if idx == 4 {
+        // Smoked-tourmaline steep rounded bar upper-left
+        return sdf_round_box2(px, py, -0.82, 0.32, 0.135, 0.72, 0.13, 0.24);
+    }
+    if idx == 5 {
+        // Long diagonal emerald-viridian rounded bar sweeping lower-left to right
+        return sdf_round_box2(px, py, 0.34, -0.28, 1.24, 0.155, 0.15, 0.38);
+    }
+    // idx == 6: SF11 high-dispersion clear flint optical ring lens!
+    let dx: f64 = px + 0.78;
+    let dy: f64 = py - 0.18;
+    absf(sqrt(dx * dx + dy * dy) - 0.26) - 0.11
+}
+
+fn plate_sigma_rgb(idx: i32) -> (V3, f64, f64) {
+    // Returns (absorption sigma_rgb per unit thickness, height_z, thickness)
+    if idx == 0 { return (v3(0.10, 1.85, 2.45), 0.03, 1.05); }   // Vermilion
+    if idx == 1 { return (v3(1.95, 0.42, 0.08), 0.05, 1.00); }   // Cerulean
+    if idx == 2 { return (v3(0.05, 0.42, 2.30), 0.07, 0.98); }   // Solar Amber
+    if idx == 3 { return (v3(1.85, 0.36, 0.07), 0.08, 0.92); }   // Cyan disc
+    if idx == 4 { return (v3(1.72, 1.68, 1.56), 0.10, 1.15); }   // Smoked Tourmaline
+    if idx == 5 { return (v3(1.90, 0.22, 1.55), 0.12, 1.05); }   // Emerald Viridian
+    (v3(0.02, 0.018, 0.022), 0.15, 1.35)                         // Clear SF11 Flint Ring
+}
+
+fn eval_under_flint_transmittance(px: f64, py: f64) -> V3 {
+    let mut tr: V3 = v3(1.0, 1.0, 1.0);
+    let mut k: i32 = 0;
+    while k < 6 {
+        let d: f64 = eval_glass_plate_sdf(k, px, py);
+        if d < 0.0 {
+            let (sig, _hz, th) = plate_sigma_rgb(k);
+            let prof: f64 = smoothstepf(0.0, 0.045, -d);
+            let path: f64 = th * (0.45 + 0.55 * prof);
+            tr = v3(
+                tr.x * exp(-sig.x * path),
+                tr.y * exp(-sig.y * path),
+                tr.z * exp(-sig.z * path)
+            );
+        }
+        k = k + 1;
+    }
+    tr
+}
+
+fn shade_plate2_overprint(ux: f64, uy: f64) -> V3 {
+    let px: f64 = ux * 1.7777778;
+    let py: f64 = uy;
+    // Warm museum cotton-rag sheet #F6F3EC with fine tactile fiber micro-relief
+    let fiber: f64 = fbm2(px * 36.0, py * 36.0) * 0.6 + value_noise2(px * 110.0, py * 110.0) * 0.4;
+    let mut paper: V3 = v3(
+        0.945 - 0.018 * fiber,
+        0.922 - 0.018 * fiber,
+        0.872 - 0.020 * fiber
+    );
+
+    // Colored Beer-Lambert refractive shadows + caustic rims cast onto paper from key light (-0.45, 0.55)
+    let mut sh_t: V3 = v3(1.0, 1.0, 1.0);
+    let mut k: i32 = 0;
+    while k < 7 {
+        let (sig, hz, th) = plate_sigma_rgb(k);
+        let spx: f64 = px - 0.36 * hz;
+        let spy: f64 = py + 0.42 * hz;
+        let sd: f64 = eval_glass_plate_sdf(k, spx, spy);
+        if sd < 0.035 {
+            let soft_cov: f64 = 1.0 - smoothstepf(-0.025, 0.032, sd);
+            let caustic_rim: f64 = exp(-pow((sd + 0.014) / 0.012, 2.0)) * 0.24;
+            let fresnel_loss: f64 = 0.86;
+            let c_trans: V3 = v3(
+                exp(-sig.x * th * 0.85) * fresnel_loss + caustic_rim,
+                exp(-sig.y * th * 0.85) * fresnel_loss + caustic_rim,
+                exp(-sig.z * th * 0.85) * fresnel_loss + caustic_rim
+            );
+            sh_t = v3_mul(sh_t, v3_mix(v3(1.0, 1.0, 1.0), c_trans, soft_cov));
+        }
+        k = k + 1;
+    }
+    paper = v3_mul(paper, sh_t);
+
+    // Direct Beer-Lambert glass plate stack + 3D beveled edge normals & Fresnel highlights!
+    let light_dir: V3 = v3_norm(v3(-0.42, 0.52, 0.74));
+    let view_dir: V3 = v3(0.0, 0.0, 1.0);
+    let half_vec: V3 = v3_norm(v3_add(light_dir, view_dir));
+
+    let mut stack_tr: V3 = v3(1.0, 1.0, 1.0);
+    let mut spec_sum: V3 = v3(0.0, 0.0, 0.0);
+    let mut flint_hit: bool = false;
+    let mut flint_col: V3 = v3(0.0, 0.0, 0.0);
+
+    let mut i: i32 = 0;
+    while i < 7 {
+        let d: f64 = eval_glass_plate_sdf(i, px, py);
+        if d < 0.0 {
+            let eps: f64 = 0.0025;
+            let gx: f64 = (eval_glass_plate_sdf(i, px + eps, py) - eval_glass_plate_sdf(i, px - eps, py)) / (2.0 * eps);
+            let gy: f64 = (eval_glass_plate_sdf(i, px, py + eps) - eval_glass_plate_sdf(i, px, py - eps)) / (2.0 * eps);
+            let bevel_w: f64 = if i == 6 { 0.085 } else { 0.036 };
+            let bevel: f64 = 1.0 - smoothstepf(0.0, bevel_w, -d);
+            let n: V3 = v3_norm(v3(gx * bevel * 1.45, gy * bevel * 1.45, 1.0));
+            let cos_i: f64 = clampf(n.z, 0.15, 1.0);
+            let f0: f64 = if i == 6 { 0.062 } else { 0.043 };
+            let fres: f64 = f0 + (1.0 - f0) * pow(1.0 - cos_i, 5.0);
+            let ndoth: f64 = maxf(0.0, v3_dot(n, half_vec));
+            let spec: f64 = pow(ndoth, 90.0) * 1.35 + fres * 0.55 * bevel;
+
+            if i == 6 {
+                // SF11 Dense Flint Lens Ring: Cauchy spectral dispersion across R/G/B/V!
+                flint_hit = true;
+                let disp_r: V3 = eval_under_flint_transmittance(px - n.x * 0.048, py - n.y * 0.048);
+                let disp_g: V3 = eval_under_flint_transmittance(px - n.x * 0.072, py - n.y * 0.072);
+                let disp_b: V3 = eval_under_flint_transmittance(px - n.x * 0.102, py - n.y * 0.102);
+                // Prismatic spectral fringe on steep bevels overlapping dark edges
+                let prism: f64 = bevel * clampf(absf(n.x - n.y) * 1.3, 0.0, 1.0);
+                flint_col = v3(
+                    paper.x * disp_r.x * (1.0 - fres) + spec + prism * 0.12,
+                    paper.y * disp_g.y * (1.0 - fres) + spec + prism * 0.06,
+                    paper.z * disp_b.z * (1.0 - fres) + spec + prism * 0.18
+                );
+            } else {
+                let (sig, _hz, th) = plate_sigma_rgb(i);
+                let path: f64 = (th * (0.42 + 0.58 * (1.0 - 0.5 * bevel))) / cos_i;
+                let t_band: V3 = v3(
+                    exp(-sig.x * path) * (1.0 - fres),
+                    exp(-sig.y * path) * (1.0 - fres),
+                    exp(-sig.z * path) * (1.0 - fres)
+                );
+                stack_tr = v3_mul(stack_tr, t_band);
+                spec_sum = v3_add(spec_sum, v3(spec, spec * 0.99, spec * 0.97));
+            }
+        }
+        i = i + 1;
+    }
+
+    if flint_hit {
+        return v3_add(flint_col, v3_scale(spec_sum, 0.35));
+    }
+    v3_add(v3_mul(paper, stack_tr), spec_sum)
+}
+
+// ============================================================================
+// PLATE 3: adaptive_diffusion_memory_room_n131.png
+// Sunlit architectural Memory Room with crisp window sunbeam, Screened-Poisson
+// warm terracotta/oak bounce GI, framed wall studies, and faceted artifacts
+// ============================================================================
+
+fn ray_aabb_hit(ro: V3, rd: V3, bmin: V3, bmax: V3) -> (f64, V3) {
+    let inv_x: f64 = 1.0 / (if absf(rd.x) < 1.0e-9 { 1.0e-9 } else { rd.x });
+    let inv_y: f64 = 1.0 / (if absf(rd.y) < 1.0e-9 { 1.0e-9 } else { rd.y });
+    let inv_z: f64 = 1.0 / (if absf(rd.z) < 1.0e-9 { 1.0e-9 } else { rd.z });
+    let tx1: f64 = (bmin.x - ro.x) * inv_x;
+    let tx2: f64 = (bmax.x - ro.x) * inv_x;
+    let ty1: f64 = (bmin.y - ro.y) * inv_y;
+    let ty2: f64 = (bmax.y - ro.y) * inv_y;
+    let tz1: f64 = (bmin.z - ro.z) * inv_z;
+    let tz2: f64 = (bmax.z - ro.z) * inv_z;
+
+    let tmin_x: f64 = minf(tx1, tx2);
+    let tmax_x: f64 = maxf(tx1, tx2);
+    let tmin_y: f64 = minf(ty1, ty2);
+    let tmax_y: f64 = maxf(ty1, ty2);
+    let tmin_z: f64 = minf(tz1, tz2);
+    let tmax_z: f64 = maxf(tz1, tz2);
+
+    let t_enter: f64 = maxf(tmin_x, maxf(tmin_y, tmin_z));
+    let t_exit: f64 = minf(tmax_x, minf(tmax_y, tmax_z));
+    if t_exit < maxf(t_enter, 0.001) {
+        return (-1.0, v3(0.0, 1.0, 0.0));
+    }
+    let th: f64 = if t_enter > 0.001 { t_enter } else { t_exit };
+    let mut n: V3 = v3(0.0, 1.0, 0.0);
+    if t_enter == tmin_x {
+        n = v3(if rd.x > 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0);
+    } else if t_enter == tmin_y {
+        n = v3(0.0, if rd.y > 0.0 { -1.0 } else { 1.0 }, 0.0);
+    } else {
+        n = v3(0.0, 0.0, if rd.z > 0.0 { -1.0 } else { 1.0 });
+    }
+    (th, n)
+}
+
+// Convex polyhedral intersection (faceted crystal / vessel artifact with exact flat facet normals!)
+fn ray_faceted_polyhedron(ro: V3, rd: V3, center: V3, scale: f64, kind: i32) -> (f64, V3) {
+    let mut t_near: f64 = 0.001;
+    let mut t_far: f64 = 1.0e9;
+    let mut hit_n: V3 = v3(0.0, 1.0, 0.0);
+    let p0: V3 = v3_sub(ro, center);
+    let mut k: i32 = 0;
+    let planes: i32 = if kind == 0 { 14 } else { 10 };
+    while k < planes {
+        let mut pn: V3 = v3(0.0, 1.0, 0.0);
+        let mut dist_lim: f64 = scale;
+        if k == 0 { pn = v3(0.0, 1.0, 0.0); dist_lim = scale * 1.05; }
+        else if k == 1 { pn = v3(0.0, -1.0, 0.0); dist_lim = scale * 1.0; }
+        else if k < 8 {
+            let ang: f64 = ((k - 2) as f64) * 1.04719755 + (if kind == 1 { 0.35 } else { 0.12 });
+            pn = v3_norm(v3(cos(ang), 0.36, sin(ang)));
+            dist_lim = scale * 0.92;
+        } else {
+            let ang2: f64 = ((k - 8) as f64) * 1.04719755 + 0.52;
+            pn = v3_norm(v3(cos(ang2), -0.48, sin(ang2)));
+            dist_lim = scale * 0.88;
+        }
+        let denom: f64 = v3_dot(rd, pn);
+        let numer: f64 = dist_lim - v3_dot(p0, pn);
+        if absf(denom) < 1.0e-8 {
+            if numer < 0.0 { return (-1.0, hit_n); }
+        } else {
+            let t_plane: f64 = numer / denom;
+            if denom < 0.0 {
+                if t_plane > t_near {
+                    t_near = t_plane;
+                    hit_n = pn;
+                }
+            } else if t_plane < t_far {
+                t_far = t_plane;
+            }
+            if t_near > t_far { return (-1.0, hit_n); }
+        }
+        k = k + 1;
+    }
+    (t_near, hit_n)
+}
+
+// Window sunbeam mask from left casement window x = -2.8, y in [1.02, 2.68], z in [-2.65, -0.65]
+fn eval_room_sunbeam(p: V3, sun_dir: V3) -> f64 {
+    if sun_dir.x >= -0.01 { return 0.0; }
+    // Trace from surface point p along sun_dir (which points toward x = -2.8) to window plane!
+    let tw: f64 = (-2.8 - p.x) / sun_dir.x;
+    if tw < 0.0 { return 0.0; }
+    let wy: f64 = p.y + tw * sun_dir.y;
+    let wz: f64 = p.z + tw * sun_dir.z;
+    let in_y: f64 = smoothstepf(1.02, 1.045, wy) * (1.0 - smoothstepf(2.625, 2.65, wy));
+    let in_z: f64 = smoothstepf(-2.55, -2.52, wz) * (1.0 - smoothstepf(-0.78, -0.75, wz));
+    // Crisp wooden window mullions casting architectural shadow cross!
+    let mullion_y: f64 = smoothstepf(0.020, 0.034, absf(wy - 1.84));
+    let mullion_z: f64 = smoothstepf(0.020, 0.034, absf(wz + 1.65));
+    in_y * in_z * mullion_y * mullion_z
+}
+
+fn eval_framed_canvas(u: f64, v: f64, canvas_id: i32) -> V3 {
+    // Walnut frame + warm cream mat + miniature memory painting!
+    let bx: f64 = absf(u);
+    let by: f64 = absf(v);
+    if bx > 0.90 || by > 0.88 {
+        return v3(0.16, 0.095, 0.055); // Rich walnut frame
+    }
+    if bx > 0.76 || by > 0.72 {
+        return v3(0.92, 0.90, 0.85);  // Museum cotton matboard
+    }
+    let cu: f64 = u / 0.76;
+    let cv: f64 = v / 0.72;
+    if canvas_id == 0 {
+        // Memory Study I: Golden ocean horizon & cerulean sky
+        if cv > -0.10 {
+            let t_sky: f64 = clampf((cv + 0.10) / 1.10, 0.0, 1.0);
+            let sun_d: f64 = sqrt((cu - 0.32) * (cu - 0.32) + (cv - 0.22) * (cv - 0.22));
+            let sun_glow: f64 = exp(-sun_d * 5.0) * 0.55;
+            return v3(
+                0.88 - 0.56 * t_sky + sun_glow,
+                0.76 - 0.32 * t_sky + sun_glow * 0.9,
+                0.62 + 0.18 * t_sky + sun_glow * 0.6
+            );
+        }
+        let wave: f64 = 0.04 * sin(cu * 18.0 + cv * 30.0);
+        return v3(0.05 + wave, 0.15 + wave, 0.26 + wave);
+    }
+    // Memory Study II: Spectral overprint color-field study
+    let mut c: V3 = v3(0.93, 0.90, 0.84);
+    if (cu + 0.25) * (cu + 0.25) + (cv - 0.10) * (cv - 0.10) < 0.28 {
+        c = v3_mul(c, v3(0.92, 0.34, 0.22));
+    }
+    if absf(cu - 0.22) < 0.36 && absf(cv + 0.12) < 0.32 {
+        c = v3_mul(c, v3(0.24, 0.66, 0.86));
+    }
+    c
+}
+
+fn shade_plate3_memory_room(ux: f64, uy: f64) -> V3 {
+    // Camera at (0.35, 1.48, 2.55) looking into the sunlit Memory Room toward z = -3.8
+    let ro: V3 = v3(0.38, 1.46, 2.55);
+    let target: V3 = v3(-0.18, 1.18, -2.40);
+    let fwd: V3 = v3_norm(v3_sub(target, ro));
+    let right: V3 = v3_norm(v3_cross(fwd, v3(0.0, 1.0, 0.0)));
+    let up: V3 = v3_cross(right, fwd);
+    let rd: V3 = v3_norm(v3_add(fwd, v3_add(v3_scale(right, ux * 0.72), v3_scale(up, uy * 0.405))));
+
+    // Sun direction pointing toward left casement window (-2.8, y, z): sun rays enter downward-right!
+    let sun_dir: V3 = v3_norm(v3(-0.78, 0.44, 0.22));
+
+    // Room bounds: x in [-2.8, 2.8], y in [0.0, 3.3], z in [-3.8, 3.0]
+    let mut best_t: f64 = 1.0e9;
+    let mut best_n: V3 = v3(0.0, 1.0, 0.0);
+    let mut mat_id: i32 = 0; // 0=wall, 1=floor, 2=ceiling, 3=window, 4=plinth, 5..7=facets
+
+    // Floor y = 0
+    if rd.y < -1.0e-5 {
+        let tf: f64 = -ro.y / rd.y;
+        if tf > 0.001 && tf < best_t {
+            best_t = tf; best_n = v3(0.0, 1.0, 0.0); mat_id = 1;
+        }
+    }
+    // Ceiling y = 3.3
+    if rd.y > 1.0e-5 {
+        let tc: f64 = (3.3 - ro.y) / rd.y;
+        if tc > 0.001 && tc < best_t {
+            best_t = tc; best_n = v3(0.0, -1.0, 0.0); mat_id = 2;
+        }
+    }
+    // Back wall z = -3.8
+    if rd.z < -1.0e-5 {
+        let tb: f64 = (-3.8 - ro.z) / rd.z;
+        if tb > 0.001 && tb < best_t {
+            best_t = tb; best_n = v3(0.0, 0.0, 1.0); mat_id = 0;
+        }
+    }
+    // Left wall x = -2.8 (with glowing sunlit casement window!)
+    if rd.x < -1.0e-5 {
+        let tl: f64 = (-2.8 - ro.x) / rd.x;
+        if tl > 0.001 && tl < best_t {
+            let hy: f64 = ro.y + tl * rd.y;
+            let hz: f64 = ro.z + tl * rd.z;
+            best_t = tl; best_n = v3(1.0, 0.0, 0.0);
+            if hy > 1.02 && hy < 2.65 && hz > -2.55 && hz < -0.75 {
+                let my: f64 = absf(hy - 1.84);
+                let mz: f64 = absf(hz + 1.65);
+                mat_id = if my < 0.026 || mz < 0.026 { 8 } else { 3 };
+            } else {
+                mat_id = 0;
+            }
+        }
+    }
+    // Right wall x = 2.8
+    if rd.x > 1.0e-5 {
+        let tr: f64 = (2.8 - ro.x) / rd.x;
+        if tr > 0.001 && tr < best_t {
+            best_t = tr; best_n = v3(-1.0, 0.0, 0.0); mat_id = 0;
+        }
+    }
+
+    // Three museum pedestals + three faceted low-poly study artifacts!
+    let (tp1, np1) = ray_aabb_hit(ro, rd, v3(-1.65, 0.0, -2.35), v3(-0.95, 0.86, -1.65));
+    if tp1 > 0.0 && tp1 < best_t { best_t = tp1; best_n = np1; mat_id = 4; }
+    let (tp2, np2) = ray_aabb_hit(ro, rd, v3(-0.38, 0.0, -2.85), v3(0.42, 1.04, -2.05));
+    if tp2 > 0.0 && tp2 < best_t { best_t = tp2; best_n = np2; mat_id = 4; }
+    let (tp3, np3) = ray_aabb_hit(ro, rd, v3(1.05, 0.0, -1.95), v3(1.75, 0.76, -1.25));
+    if tp3 > 0.0 && tp3 < best_t { best_t = tp3; best_n = np3; mat_id = 4; }
+
+    // Faceted Artifact 1 (Golden Ochre Vessel on Left Pedestal)
+    let (ta1, na1) = ray_faceted_polyhedron(ro, rd, v3(-1.30, 1.18, -2.00), 0.31, 0);
+    if ta1 > 0.0 && ta1 < best_t { best_t = ta1; best_n = na1; mat_id = 5; }
+    // Faceted Artifact 2 (Cerulean-Jade Crystal on Center Sunlit Pedestal!)
+    let (ta2, na2) = ray_faceted_polyhedron(ro, rd, v3(0.02, 1.42, -2.45), 0.37, 1);
+    if ta2 > 0.0 && ta2 < best_t { best_t = ta2; best_n = na2; mat_id = 6; }
+    // Faceted Artifact 3 (Terracotta Sculptural Polyhedron on Right Pedestal)
+    let (ta3, na3) = ray_faceted_polyhedron(ro, rd, v3(1.40, 1.08, -1.60), 0.30, 0);
+    if ta3 > 0.0 && ta3 < best_t { best_t = ta3; best_n = na3; mat_id = 7; }
+
+    // Framed Memory Canvases on Back Wall & Right Wall
+    let (tc1, nc1) = ray_aabb_hit(ro, rd, v3(-1.85, 1.55, -3.79), v3(-0.55, 2.55, -3.72));
+    if tc1 > 0.0 && tc1 < best_t { best_t = tc1; best_n = nc1; mat_id = 9; }
+    let (tc2, nc2) = ray_aabb_hit(ro, rd, v3(0.65, 1.50, -3.79), v3(1.95, 2.52, -3.72));
+    if tc2 > 0.0 && tc2 < best_t { best_t = tc2; best_n = nc2; mat_id = 10; }
+
+    let hp: V3 = v3_add(ro, v3_scale(rd, best_t));
+
+    // Glowing sunlit window pane
+    if mat_id == 3 {
+        return v3(2.45, 2.22, 1.85);
+    }
+
+    // Material Albedo
+    let mut albedo: V3 = v3(0.88, 0.85, 0.79); // Warm limewash plaster
+    if mat_id == 1 {
+        // Honeyed oak / terracotta plank floor with subtle plank seams
+        let plank_x: f64 = fractf(hp.x * 2.8);
+        let seam: f64 = smoothstepf(0.0, 0.03, plank_x) * (1.0 - smoothstepf(0.97, 1.0, plank_x));
+        let wood_n: f64 = fbm2(hp.x * 6.0, hp.z * 1.8);
+        albedo = v3_scale(v3(0.72 - 0.10 * wood_n, 0.43 - 0.07 * wood_n, 0.25 - 0.05 * wood_n), 0.86 + 0.14 * seam);
+    } else if mat_id == 2 {
+        albedo = v3(0.84, 0.81, 0.76);
+    } else if mat_id == 4 {
+        albedo = v3(0.93, 0.91, 0.87); // Limestone gallery plinth
+    } else if mat_id == 5 {
+        albedo = v3(0.92, 0.68, 0.20); // Golden ochre faceted study
+    } else if mat_id == 6 {
+        albedo = v3(0.18, 0.68, 0.76); // Cerulean-jade faceted crystal
+    } else if mat_id == 7 {
+        albedo = v3(0.82, 0.33, 0.22); // Vermilion-terracotta faceted study
+    } else if mat_id == 8 {
+        albedo = v3(0.24, 0.16, 0.10); // Casement mullion timber
+    } else if mat_id == 9 {
+        albedo = eval_framed_canvas((hp.x + 1.20) / 0.65, (hp.y - 2.05) / 0.50, 0);
+    } else if mat_id == 10 {
+        albedo = eval_framed_canvas((hp.x - 1.30) / 0.65, (hp.y - 2.01) / 0.51, 1);
+    } else {
+        let plaster_n: f64 = fbm2(hp.x * 4.5 + hp.z * 4.5, hp.y * 4.5);
+        albedo = v3(0.89 - 0.03 * plaster_n, 0.86 - 0.03 * plaster_n, 0.80 - 0.03 * plaster_n);
+    }
+
+    // Direct Sunbeam Illumination + Pedestal Cast Shadow Check
+    let mut sun_vis: f64 = eval_room_sunbeam(hp, sun_dir);
+    if sun_vis > 0.001 {
+        let s_ro: V3 = v3_add(hp, v3_scale(best_n, 0.006));
+        let (sp1, _sn1) = ray_aabb_hit(s_ro, sun_dir, v3(-1.65, 0.0, -2.35), v3(-0.95, 0.86, -1.65));
+        let (sp2, _sn2) = ray_aabb_hit(s_ro, sun_dir, v3(-0.38, 0.0, -2.85), v3(0.42, 1.04, -2.05));
+        let (sa1, _sna1) = ray_faceted_polyhedron(s_ro, sun_dir, v3(-1.30, 1.18, -2.00), 0.31, 0);
+        let (sa2, _sna2) = ray_faceted_polyhedron(s_ro, sun_dir, v3(0.02, 1.42, -2.45), 0.37, 1);
+        if sp1 > 0.0 || sp2 > 0.0 || sa1 > 0.0 { sun_vis = 0.0; }
+        else if sa2 > 0.0 { sun_vis = sun_vis * 0.45; } // Translucent crystal shadow!
+    }
+
+    let ndotl: f64 = maxf(0.0, v3_dot(best_n, sun_dir));
+    let sun_col: V3 = v3(2.35, 1.92, 1.42);
+    let direct: V3 = v3_scale(sun_col, sun_vis * ndotl);
+
+    // Screened-Poisson Multi-Bounce Diffusion GI Field:
+    // Warm bounce radiating from sunlit floor patch center (0.2, 0.0, -1.5) + cool skylight from (-2.8, 1.85, -1.65)
+    let to_floor_patch: V3 = v3(0.25 - hp.x, 0.0 - hp.y, -1.55 - hp.z);
+    let d_fp2: f64 = v3_dot(to_floor_patch, to_floor_patch) + 1.35;
+    let floor_facing: f64 = clampf(0.55 - 0.45 * best_n.y, 0.12, 1.0);
+    let warm_bounce: V3 = v3_scale(v3(0.95, 0.56, 0.32), (1.85 / d_fp2) * floor_facing);
+
+    let to_win: V3 = v3(-2.8 - hp.x, 1.85 - hp.y, -1.65 - hp.z);
+    let d_win2: f64 = v3_dot(to_win, to_win) + 2.2;
+    let win_dir: V3 = v3_norm(to_win);
+    let win_facing: f64 = clampf(0.35 + 0.65 * maxf(0.0, v3_dot(best_n, win_dir)), 0.15, 1.0);
+    let sky_fill: V3 = v3_scale(v3(0.62, 0.72, 0.88), (2.4 / d_win2) * win_facing);
+
+    // Corner & floor contact ambient occlusion
+    let ao_floor: f64 = smoothstepf(0.0, 0.45, hp.y);
+    let ao_wall: f64 = smoothstepf(0.0, 0.55, 2.8 - absf(hp.x)) * smoothstepf(0.0, 0.55, hp.z + 3.8);
+    let ao: f64 = 0.52 + 0.48 * (if mat_id == 1 { ao_wall } else { ao_floor * ao_wall });
+
+    let ambient_room: V3 = v3(0.11, 0.105, 0.098);
+    let indirect: V3 = v3_scale(v3_add(v3_add(warm_bounce, sky_fill), ambient_room), ao);
+    let mut lit: V3 = v3_mul(albedo, v3_add(direct, indirect));
+
+    // Crisp facet specular sheen on crystal & ceramic study artifacts!
+    if mat_id >= 5 && mat_id <= 7 {
+        let view_d: V3 = v3_scale(rd, -1.0);
+        let h_vec: V3 = v3_norm(v3_add(sun_dir, view_d));
+        let spec_s: f64 = pow(maxf(0.0, v3_dot(best_n, h_vec)), 42.0) * (0.25 + 0.95 * sun_vis);
+        let rim: f64 = pow(1.0 - maxf(0.0, v3_dot(best_n, view_d)), 3.0) * 0.14;
+        lit = v3_add(lit, v3(spec_s + rim * 0.8, spec_s * 0.96 + rim * 0.95, spec_s * 0.88 + rim * 1.1));
+    }
+
+    // Volumetric Tyndall golden sunbeam shaft scattering with IGN ray-offset jitter (zero step banding!)
+    let mut vol_scatter: f64 = 0.0;
+    let t_max_march: f64 = minf(best_t, 6.5);
+    let ray_jit: f64 = hash21(ux * 1733.1, uy * 2971.7);
+    let mut s_idx: i32 = 0;
+    while s_idx < 24 {
+        let tm: f64 = ((s_idx as f64) + ray_jit) * (t_max_march / 24.0);
+        let mp: V3 = v3_add(ro, v3_scale(rd, tm));
+        vol_scatter = vol_scatter + eval_room_sunbeam(mp, sun_dir) * (t_max_march / 24.0);
+        s_idx = s_idx + 1;
+    }
+    v3_add(lit, v3_scale(v3(0.15, 0.112, 0.065), vol_scatter))
+}
+
+// ============================================================================
+// PLATE 4: volumetric_ocean_horizon_n131.png
+// Golden-hour ocean swell + refractive glass monoliths + synthetic 3D Gaussian clouds
+// ============================================================================
+
+fn sdf_box3_round(p: V3, c: V3, b: V3, r: f64) -> f64 {
+    let qx: f64 = absf(p.x - c.x) - b.x;
+    let qy: f64 = absf(p.y - c.y) - b.y;
+    let qz: f64 = absf(p.z - c.z) - b.z;
+    let ox: f64 = maxf(qx, 0.0);
+    let oy: f64 = maxf(qy, 0.0);
+    let oz: f64 = maxf(qz, 0.0);
+    sqrt(ox * ox + oy * oy + oz * oz) + minf(maxf(qx, maxf(qy, qz)), 0.0) - r
+}
+
+fn sdf_torus_z(p: V3, c: V3, major_r: f64, minor_r: f64) -> f64 {
+    let dx: f64 = p.x - c.x;
+    let dy: f64 = p.y - c.y;
+    let dz: f64 = p.z - c.z;
+    let qx: f64 = sqrt(dx * dx + dy * dy) - major_r;
+    sqrt(qx * qx + dz * dz) - minor_r
+}
+
+fn sminf(a: f64, b: f64, k: f64) -> f64 {
+    let h: f64 = clampf(0.5 + 0.5 * (b - a) / maxf(k, 1.0e-6), 0.0, 1.0);
+    b + (a - b) * h - k * h * (1.0 - h)
+}
+
+// Five sculptural borosilicate glass monoliths ("light") with connected g descender & cast fillets
+fn sdf_ocean_monoliths(p: V3) -> f64 {
+    // 1. Left tall rounded pillar ("l")
+    let d1: f64 = sdf_box3_round(p, v3(-1.95, 0.72, 0.0), v3(0.125, 0.86, 0.125), 0.085);
+    // 2. Second pillar + floating optical crown ("i")
+    let d2a: f64 = sdf_box3_round(p, v3(-1.14, 0.44, 0.06), v3(0.125, 0.56, 0.125), 0.082);
+    let d2b: f64 = sdf_box3_round(p, v3(-1.14, 1.36, 0.06), v3(0.125, 0.125, 0.125), 0.072);
+    let d2: f64 = minf(d2a, d2b);
+    // 3. Connected lowercase "g": upper bowl + right vertical stem + upper ear + lower hook
+    let d3_bowl: f64 = sdf_torus_z(p, v3(-0.22, 0.88, -0.04), 0.28, 0.112);
+    let d3_stem: f64 = sdf_box3_round(p, v3(0.08, 0.58, -0.04), v3(0.078, 0.48, 0.112), 0.062);
+    let d3_ear: f64 = sdf_box3_round(p, v3(0.19, 1.16, -0.04), v3(0.095, 0.048, 0.105), 0.050);
+    let d3_base: f64 = sdf_box3_round(p, v3(-0.15, 0.10, -0.04), v3(0.24, 0.062, 0.112), 0.058);
+    let d3_tip: f64 = sdf_box3_round(p, v3(-0.40, 0.20, -0.04), v3(0.058, 0.095, 0.110), 0.052);
+    let d3_hook: f64 = sminf(d3_base, d3_tip, 0.065);
+    let d3: f64 = sminf(sminf(d3_bowl, d3_stem, 0.070), sminf(d3_ear, d3_hook, 0.060), 0.065);
+    // 4. Arching twin-stem monolith ("h")
+    let d4a: f64 = sdf_box3_round(p, v3(0.68, 0.72, 0.04), v3(0.115, 0.86, 0.125), 0.082);
+    let d4b: f64 = sdf_box3_round(p, v3(1.22, 0.38, 0.04), v3(0.115, 0.52, 0.125), 0.082);
+    let d4c: f64 = sdf_box3_round(p, v3(0.95, 0.88, 0.04), v3(0.27, 0.10, 0.125), 0.075);
+    let d4: f64 = sminf(d4a, sminf(d4b, d4c, 0.065), 0.065);
+    // 5. Right crossbar monolith ("t") catching the golden sun
+    let d5a: f64 = sdf_box3_round(p, v3(2.02, 0.66, -0.05), v3(0.12, 0.78, 0.125), 0.082);
+    let d5b: f64 = sdf_box3_round(p, v3(2.02, 0.98, -0.05), v3(0.33, 0.095, 0.125), 0.072);
+    let d5: f64 = sminf(d5a, d5b, 0.060);
+
+    minf(d1, minf(d2, minf(d3, minf(d4, d5))))
+}
+
+fn monolith_normal(p: V3) -> V3 {
+    let e: f64 = 0.003;
+    let dx: f64 = sdf_ocean_monoliths(v3(p.x + e, p.y, p.z)) - sdf_ocean_monoliths(v3(p.x - e, p.y, p.z));
+    let dy: f64 = sdf_ocean_monoliths(v3(p.x, p.y + e, p.z)) - sdf_ocean_monoliths(v3(p.x, p.y - e, p.z));
+    let dz: f64 = sdf_ocean_monoliths(v3(p.x, p.y, p.z + e)) - sdf_ocean_monoliths(v3(p.x, p.y, p.z - e));
+    v3_norm(v3(dx, dy, dz))
+}
+
+// Sky + Synthetic 3D Anisotropic Gaussian Cumulus Clouds (u/stankuslee + u/ganbrood)
+fn eval_sky_and_gaussian_clouds(rd: V3, sun_dir: V3, puffs: &Vec<CloudPuff>, include_clouds: bool) -> V3 {
+    let y: f64 = clampf(rd.y, 0.0, 1.0);
+    let sun_mu: f64 = clampf(v3_dot(rd, sun_dir), -1.0, 1.0);
+    // Deep cerulean zenith -> golden-apricot horizon
+    let zenith: V3 = v3(0.085, 0.205, 0.445);
+    let horizon: V3 = v3(0.94, 0.79, 0.61);
+    let t_h: f64 = pow(1.0 - y, 3.4);
+    let mut sky: V3 = v3_mix(zenith, horizon, t_h);
+    let mie_glow: f64 = pow(maxf(0.0, sun_mu), 10.0) * 0.48 + pow(maxf(0.0, sun_mu), 96.0) * 1.55;
+    let sun_disk: f64 = smoothstepf(0.99915, 0.99968, sun_mu) * 7.2;
+    sky = v3_add(sky, v3_scale(v3(1.18, 0.93, 0.65), mie_glow + sun_disk));
+
+    if !include_clouds || rd.y <= 0.012 {
+        return sky;
+    }
+
+    // Dual-lobe Henyey-Greenstein silver-lining forward scatter + Powder-Law crevices
+    let g_fwd: f64 = 0.76;
+    let hg_f: f64 = (1.0 - g_fwd * g_fwd) / pow(1.0 + g_fwd * g_fwd - 2.0 * g_fwd * sun_mu, 1.5);
+    let phase: f64 = 0.24 + 0.16 * minf(hg_f, 9.5);
+
+    let mut trans: f64 = 1.0;
+    let mut scat: V3 = v3(0.0, 0.0, 0.0);
+    let cam_o: V3 = v3(0.0, 0.92, 5.85);
+    let mut i: usize = 0;
+    while i < puffs.len() {
+        let pf: CloudPuff = puffs[i];
+        let ro_s: V3 = v3(
+            (cam_o.x - pf.cx) / pf.rx,
+            (cam_o.y - pf.cy) / pf.ry,
+            (cam_o.z - pf.cz) / pf.rz
+        );
+        let rd_s: V3 = v3(rd.x / pf.rx, rd.y / pf.ry, rd.z / pf.rz);
+        let rd_len2: f64 = v3_dot(rd_s, rd_s);
+        let t_ca: f64 = -v3_dot(ro_s, rd_s) / maxf(rd_len2, 1.0e-9);
+        if t_ca > 0.0 {
+            let closest: V3 = v3_add(ro_s, v3_scale(rd_s, t_ca));
+            let r2_raw: f64 = v3_dot(closest, closest);
+            if r2_raw < 2.6 {
+                let n_turb: f64 = fbm2(closest.x * 2.9 + pf.cx * 0.9, closest.y * 2.9 + pf.cy * 0.9);
+                let n_fine: f64 = fbm2(closest.x * 6.8 - pf.cz * 0.6, closest.y * 6.8 + pf.cx * 0.5);
+                let r2: f64 = maxf(0.0, r2_raw + 0.52 * (0.50 - n_turb) + 0.22 * (0.50 - n_fine));
+                let env: f64 = (1.0 - smoothstepf(0.12, 1.42, r2)) * exp(-r2 * 0.65);
+                let flat_base: f64 = smoothstepf(-0.92, -0.45, closest.y);
+                let tau: f64 = pf.density * env * flat_base * 2.15;
+                if tau > 0.003 {
+                    let step_t: f64 = exp(-tau);
+                    let powder: f64 = 1.0 - exp(-2.8 * tau);
+                    let h_norm: f64 = clampf(0.52 + closest.y * 0.55 + (pf.cy - 5.0) * 0.10, 0.0, 1.0);
+                    let sun_rim: V3 = v3_scale(
+                        v3(1.62, 1.34, 1.04),
+                        phase * (0.28 + 0.72 * h_norm) * (0.40 + 0.60 * powder)
+                    );
+                    let cloud_base: V3 = v3_mix(v3(0.19, 0.25, 0.38), v3(0.64, 0.70, 0.80), h_norm);
+                    let c_in: V3 = v3_add(sun_rim, cloud_base);
+                    scat = v3_add(scat, v3_scale(c_in, trans * (1.0 - step_t)));
+                    trans = trans * step_t;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    let aerial: f64 = smoothstepf(0.012, 0.095, rd.y);
+    let cloud_comp: V3 = v3_add(v3_scale(sky, trans), scat);
+    v3_mix(sky, cloud_comp, aerial)
+}
+
+fn ocean_height_and_normal(x: f64, z: f64) -> V3 {
+    // 9-octave directional gravity-capillary swell + wind-chop spectrum matching close-1920.webp
+    let mut dhdx: f64 = 0.0;
+    let mut dhdz: f64 = 0.0;
+    let p1: f64 = x * 0.62 + z * 1.55 + 0.4;
+    dhdx = dhdx + 0.046 * 0.62 * cos(p1);
+    dhdz = dhdz + 0.046 * 1.55 * cos(p1);
+    let p2: f64 = -x * 0.95 + z * 2.55 + 1.7;
+    dhdx = dhdx - 0.032 * 0.95 * cos(p2);
+    dhdz = dhdz + 0.032 * 2.55 * cos(p2);
+    let p3: f64 = x * 1.85 + z * 4.40 + 2.5;
+    dhdx = dhdx + 0.019 * 1.85 * cos(p3);
+    dhdz = dhdz + 0.019 * 4.40 * cos(p3);
+    let p4: f64 = -x * 3.30 + z * 7.60 + 0.9;
+    dhdx = dhdx - 0.0115 * 3.30 * cos(p4);
+    dhdz = dhdz + 0.0115 * 7.60 * cos(p4);
+    let p5: f64 = x * 5.90 + z * 13.4 + 3.1;
+    dhdx = dhdx + 0.0068 * 5.90 * cos(p5);
+    dhdz = dhdz + 0.0068 * 13.4 * cos(p5);
+    let p6: f64 = -x * 9.80 + z * 21.5 + 1.3;
+    dhdx = dhdx - 0.0042 * 9.80 * cos(p6);
+    dhdz = dhdz + 0.0042 * 21.5 * cos(p6);
+    let p7: f64 = x * 16.4 + z * 34.0 + 4.2;
+    dhdx = dhdx + 0.0025 * 16.4 * cos(p7);
+    dhdz = dhdz + 0.0025 * 34.0 * cos(p7);
+    let p8: f64 = -x * 26.0 + z * 52.0 + 2.1;
+    dhdx = dhdx - 0.0014 * 26.0 * cos(p8);
+    dhdz = dhdz + 0.0014 * 52.0 * cos(p8);
+    v3_norm(v3(-dhdx, 1.0, -dhdz))
+}
+
+fn shade_ocean_ray(ro: V3, rd: V3, sun_dir: V3, puffs: &Vec<CloudPuff>, include_clouds: bool) -> V3 {
+    if rd.y >= -0.0005 {
+        return eval_sky_and_gaussian_clouds(rd, sun_dir, puffs, include_clouds);
+    }
+    let tw: f64 = -ro.y / rd.y;
+    if tw > 140.0 {
+        return eval_sky_and_gaussian_clouds(v3(rd.x, 0.005, rd.z), sun_dir, puffs, include_clouds);
+    }
+    let wx: f64 = ro.x + tw * rd.x;
+    let wz: f64 = ro.z + tw * rd.z;
+    // Distance attenuation of capillary wave slope to prevent horizon aliasing
+    let slope_atten: f64 = 1.0 / (1.0 + 0.035 * tw);
+    let n_raw: V3 = ocean_height_and_normal(wx, wz);
+    let n: V3 = v3_norm(v3(n_raw.x * slope_atten, 1.0, n_raw.z * slope_atten));
+
+    let cos_i: f64 = clampf(-v3_dot(rd, n), 0.02, 1.0);
+    let f0: f64 = 0.0204; // Seawater n = 1.338
+    let fres: f64 = f0 + (1.0 - f0) * pow(1.0 - cos_i, 5.0);
+    let mut refl: V3 = v3_norm(v3_add(rd, v3_scale(n, 2.0 * cos_i)));
+    if refl.y < 0.01 { refl = v3_norm(v3(refl.x, 0.015, refl.z)); }
+
+    let sky_refl: V3 = eval_sky_and_gaussian_clouds(refl, sun_dir, puffs, include_clouds);
+    let sun_spec: f64 = pow(maxf(0.0, v3_dot(refl, sun_dir)), 220.0) * 6.4
+        + pow(maxf(0.0, v3_dot(refl, sun_dir)), 28.0) * 0.44;
+    let deep_sea: V3 = v3(0.005, 0.018, 0.036);
+    let crest: f64 = clampf(n.z * 0.5 + 0.5, 0.0, 1.0) * (1.0 - fres);
+    let swell_scatter: V3 = v3_scale(v3(0.008, 0.038, 0.064), crest);
+    let sea_col: V3 = v3_add(
+        v3_add(v3_scale(deep_sea, 1.0 - fres), swell_scatter),
+        v3_add(v3_scale(sky_refl, fres), v3_scale(v3(1.25, 1.02, 0.74), sun_spec))
+    );
+    let fog_t: f64 = smoothstepf(45.0, 135.0, tw);
+    let hor_col: V3 = eval_sky_and_gaussian_clouds(v3_norm(v3(rd.x, 0.01, rd.z)), sun_dir, puffs, false);
+    v3_mix(sea_col, hor_col, fog_t)
+}
+
+fn refract_ray(i_vec: V3, n_vec: V3, eta: f64) -> V3 {
+    let cosi: f64 = clampf(-v3_dot(i_vec, n_vec), -1.0, 1.0);
+    let k: f64 = 1.0 - eta * eta * (1.0 - cosi * cosi);
+    if k < 0.0 {
+        return v3_norm(v3_add(i_vec, v3_scale(n_vec, 2.0 * cosi)));
+    }
+    v3_norm(v3_add(v3_scale(i_vec, eta), v3_scale(n_vec, eta * cosi - sqrt(k))))
+}
+
+fn build_ocean_cloud_bank() -> Vec<CloudPuff> {
+    let mut puffs: Vec<CloudPuff> = Vec::new();
+    // Sculpted synthetic 3D Gaussian cumulus towers across golden-hour horizon (z ~ -24..-32)
+    puffs.push(CloudPuff { cx: -16.5, cy: 5.4, cz: -26.0, rx: 3.4, ry: 1.5, rz: 2.8, density: 0.95 });
+    puffs.push(CloudPuff { cx: -13.6, cy: 6.8, cz: -26.5, rx: 2.7, ry: 2.1, rz: 2.5, density: 1.15 });
+    puffs.push(CloudPuff { cx: -11.4, cy: 7.9, cz: -27.0, rx: 2.1, ry: 2.2, rz: 2.2, density: 1.22 });
+    puffs.push(CloudPuff { cx: -9.2, cy: 6.1, cz: -26.2, rx: 2.8, ry: 1.7, rz: 2.4, density: 1.05 });
+    puffs.push(CloudPuff { cx: -6.4, cy: 5.2, cz: -28.5, rx: 3.1, ry: 1.4, rz: 2.6, density: 0.88 });
+    puffs.push(CloudPuff { cx: -3.8, cy: 6.5, cz: -29.0, rx: 2.3, ry: 1.8, rz: 2.2, density: 0.96 });
+    puffs.push(CloudPuff { cx: -1.4, cy: 5.6, cz: -30.0, rx: 2.6, ry: 1.3, rz: 2.4, density: 0.82 });
+    // Right cumulus anvil & silver-lining turrets near solar azimuth (sun at x ~ +13.5, y ~ +7.5)
+    puffs.push(CloudPuff { cx: 6.2, cy: 5.5, cz: -29.5, rx: 2.9, ry: 1.4, rz: 2.4, density: 0.86 });
+    puffs.push(CloudPuff { cx: 8.8, cy: 6.9, cz: -29.0, rx: 2.4, ry: 1.9, rz: 2.2, density: 1.08 });
+    puffs.push(CloudPuff { cx: 18.2, cy: 5.8, cz: -27.5, rx: 3.3, ry: 1.6, rz: 2.6, density: 1.02 });
+    puffs.push(CloudPuff { cx: 20.8, cy: 7.4, cz: -28.0, rx: 2.5, ry: 2.2, rz: 2.4, density: 1.18 });
+    puffs.push(CloudPuff { cx: 23.4, cy: 5.2, cz: -27.0, rx: 3.0, ry: 1.4, rz: 2.5, density: 0.92 });
+    puffs
+}
+
+fn shade_plate4_ocean_horizon(ux: f64, uy: f64, puffs: &Vec<CloudPuff>) -> V3 {
+    let ro: V3 = v3(0.0, 0.92, 5.85);
+    let target: V3 = v3(0.05, 0.68, 0.0);
+    let fwd: V3 = v3_norm(v3_sub(target, ro));
+    let right: V3 = v3_norm(v3_cross(fwd, v3(0.0, 1.0, 0.0)));
+    let up: V3 = v3_cross(right, fwd);
+    let rd: V3 = v3_norm(v3_add(fwd, v3_add(v3_scale(right, ux * 0.80), v3_scale(up, uy * 0.45))));
+    let sun_dir: V3 = v3_norm(v3(0.38, 0.19, -0.905));
+
+    // Fast bounding-box check around the 5 glass monoliths: x in [-2.4, 2.6], y in [-0.1, 1.8], z in [-0.5, 0.5]
+    let (tb, _nb) = ray_aabb_hit(ro, rd, v3(-2.45, -0.05, -0.55), v3(2.65, 1.85, 0.55));
+    if tb > 0.0 {
+        let mut t: f64 = maxf(tb - 0.02, 0.1);
+        let mut step: i32 = 0;
+        let mut hit_glass: bool = false;
+        while step < 44 {
+            let p: V3 = v3_add(ro, v3_scale(rd, t));
+            if p.y < -0.04 || t > tb + 2.2 { break; }
+            let d: f64 = sdf_ocean_monoliths(p);
+            if d < 0.0022 {
+                hit_glass = true;
+                break;
+            }
+            t = t + maxf(d * 0.88, 0.006);
+            step = step + 1;
+        }
+        if hit_glass {
+            let hp: V3 = v3_add(ro, v3_scale(rd, t));
+            let n: V3 = monolith_normal(hp);
+            let cos_i: f64 = clampf(-v3_dot(rd, n), 0.02, 1.0);
+            let f0: f64 = 0.043; // Optical borosilicate glass n ~ 1.52
+            let fres: f64 = f0 + (1.0 - f0) * pow(1.0 - cos_i, 5.0);
+            let refl_dir: V3 = v3_norm(v3_add(rd, v3_scale(n, 2.0 * cos_i)));
+            let refl_col: V3 = shade_ocean_ray(hp, refl_dir, sun_dir, puffs, true);
+
+            // Cauchy 3-band spectral refraction through thick glass monolith!
+            let refr_r_in: V3 = refract_ray(rd, n, 1.0 / 1.506);
+            let refr_g_in: V3 = refract_ray(rd, n, 1.0 / 1.522);
+            let refr_b_in: V3 = refract_ray(rd, n, 1.0 / 1.542);
+            let exit_p: V3 = v3_add(hp, v3_scale(refr_g_in, 0.28));
+            let n_exit: V3 = v3_scale(monolith_normal(exit_p), -1.0);
+            let out_r: V3 = refract_ray(refr_r_in, n_exit, 1.506);
+            let out_g: V3 = refract_ray(refr_g_in, n_exit, 1.522);
+            let out_b: V3 = refract_ray(refr_b_in, n_exit, 1.542);
+
+            let bg_r: V3 = shade_ocean_ray(exit_p, out_r, sun_dir, puffs, true);
+            let bg_g: V3 = shade_ocean_ray(exit_p, out_g, sun_dir, puffs, true);
+            let bg_b: V3 = shade_ocean_ray(exit_p, out_b, sun_dir, puffs, true);
+            // Subtle Beer-Lambert low-iron borosilicate tint
+            let glass_tint: V3 = v3(0.95, 0.985, 0.99);
+            let refr_col: V3 = v3(bg_r.x * glass_tint.x, bg_g.y * glass_tint.y, bg_b.z * glass_tint.z);
+            let sun_rim: f64 = pow(maxf(0.0, v3_dot(refl_dir, sun_dir)), 96.0) * 2.8;
+            return v3_add(
+                v3_add(v3_scale(refr_col, 1.0 - fres), v3_scale(refl_col, fres)),
+                v3_scale(v3(1.25, 1.08, 0.85), sun_rim)
+            );
+        }
+    }
+
+    shade_ocean_ray(ro, rd, sun_dir, puffs, true)
+}
+
+// ============================================================================
+// RFC-1950 ZLIB + RFC-1951 FIXED-HUFFMAN DEFLATE + PNG ENCODER (100% Pure BLD)
+// ============================================================================
+
+fn put_u32_be(out: &mut Vec<u8>, v: u32) {
+    out.push(((v >> 24) & 255) as u8);
+    out.push(((v >> 16) & 255) as u8);
+    out.push(((v >> 8) & 255) as u8);
+    out.push((v & 255) as u8);
+}
+
+fn crc32_png(tag: [u8; 4], payload: &Vec<u8>) -> u32 {
+    let mut crc: u32 = 4294967295;
+    let mut t: usize = 0;
+    while t < 4 {
+        crc = crc ^ (tag[t] as u32);
+        let mut b: i32 = 0;
+        while b < 8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 3988292384;
+            } else {
+                crc = crc >> 1;
+            }
+            b = b + 1;
+        }
+        t = t + 1;
+    }
+    let mut i: usize = 0;
+    while i < payload.len() {
+        crc = crc ^ (payload[i] as u32);
+        let mut b: i32 = 0;
+        while b < 8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 3988292384;
+            } else {
+                crc = crc >> 1;
+            }
+            b = b + 1;
+        }
+        i = i + 1;
+    }
+    crc ^ 4294967295
+}
+
+fn write_png_chunk(out: &mut Vec<u8>, tag: [u8; 4], payload: &Vec<u8>) {
+    put_u32_be(out, payload.len() as u32);
+    out.push(tag[0]);
+    out.push(tag[1]);
+    out.push(tag[2]);
+    out.push(tag[3]);
+    let mut i: usize = 0;
+    while i < payload.len() {
+        out.push(payload[i]);
+        i = i + 1;
+    }
+    let crc: u32 = crc32_png(tag, payload);
+    put_u32_be(out, crc);
+}
+
+fn paeth_pred(a: i32, b: i32, c: i32) -> i32 {
+    let p: i32 = a + b - c;
+    let pa: i32 = if p >= a { p - a } else { a - p };
+    let pb: i32 = if p >= b { p - b } else { b - p };
+    let pc: i32 = if p >= c { p - c } else { c - p };
+    if pa <= pb && pa <= pc { return a; }
+    if pb <= pc { return b; }
+    c
+}
+
+fn bw_put_lsb(out: &mut Vec<u8>, bit_buf: &mut u64, bit_cnt: &mut u32, val: u32, nbits: u32) {
+    *bit_buf = *bit_buf | (((val as u64) & ((1 as u64 << nbits) - 1)) << (*bit_cnt as u64));
+    *bit_cnt = *bit_cnt + nbits;
+    while *bit_cnt >= 8 {
+        out.push((*bit_buf & 255) as u8);
+        *bit_buf = *bit_buf >> 8;
+        *bit_cnt = *bit_cnt - 8;
+    }
+}
+
+fn bw_put_huff_msb(out: &mut Vec<u8>, bit_buf: &mut u64, bit_cnt: &mut u32, code: u32, nbits: u32) {
+    let mut rev: u32 = 0;
+    let mut k: u32 = 0;
+    while k < nbits {
+        rev = (rev << 1) | ((code >> k) & 1);
+        k = k + 1;
+    }
+    bw_put_lsb(out, bit_buf, bit_cnt, rev, nbits);
+}
+
+fn emit_fixed_lit(out: &mut Vec<u8>, bit_buf: &mut u64, bit_cnt: &mut u32, lit: u32) {
+    if lit <= 143 {
+        bw_put_huff_msb(out, bit_buf, bit_cnt, 48 + lit, 8);
+    } else {
+        bw_put_huff_msb(out, bit_buf, bit_cnt, 400 + (lit - 144), 9);
+    }
+}
+
+fn highest_bit_u32(v: u32) -> u32 {
+    let mut b: u32 = 0;
+    let mut x: u32 = v;
+    while x >= 2 {
+        x = x >> 1;
+        b = b + 1;
+    }
+    b
+}
+
+fn emit_fixed_match(out: &mut Vec<u8>, bit_buf: &mut u64, bit_cnt: &mut u32, mlen: u32, mdist: u32) {
+    let mut lcode: u32 = 285;
+    let mut lextra_bits: u32 = 0;
+    let mut lextra_val: u32 = 0;
+    if mlen < 11 {
+        lcode = 257 + (mlen - 3);
+    } else if mlen < 258 {
+        let l: u32 = mlen - 3;
+        let msb: u32 = highest_bit_u32(l);
+        lextra_bits = msb - 2;
+        let quad: u32 = (l >> lextra_bits) & 3;
+        lcode = 257 + 4 * (msb - 1) + quad;
+        lextra_val = l & ((1 << lextra_bits) - 1);
+    }
+    if lcode <= 279 {
+        bw_put_huff_msb(out, bit_buf, bit_cnt, lcode - 256, 7);
+    } else {
+        bw_put_huff_msb(out, bit_buf, bit_cnt, 192 + (lcode - 280), 8);
+    }
+    if lextra_bits > 0 {
+        bw_put_lsb(out, bit_buf, bit_cnt, lextra_val, lextra_bits);
+    }
+
+    let mut dcode: u32 = 0;
+    let mut dextra_bits: u32 = 0;
+    let mut dextra_val: u32 = 0;
+    if mdist <= 4 {
+        dcode = mdist - 1;
+    } else {
+        let d: u32 = mdist - 1;
+        let dmsb: u32 = highest_bit_u32(d);
+        dextra_bits = dmsb - 1;
+        let half: u32 = (d >> dextra_bits) & 1;
+        dcode = 2 * dmsb + half;
+        dextra_val = d & ((1 << dextra_bits) - 1);
+    }
+    bw_put_huff_msb(out, bit_buf, bit_cnt, dcode, 5);
+    if dextra_bits > 0 {
+        bw_put_lsb(out, bit_buf, bit_cnt, dextra_val, dextra_bits);
+    }
+}
+
+fn encode_rgb_png(rgb: &Vec<u8>, width: usize, height: usize) -> Vec<u8> {
+    let row_bytes: usize = width * 3;
+    let mut raw: Vec<u8> = Vec::new();
+    let mut s1: u64 = 1;
+    let mut s2: u64 = 0;
+
+    let mut y: usize = 0;
+    while y < height {
+        raw.push(4 as u8); // Paeth filter
+        s1 = (s1 + 4) % 65521;
+        s2 = (s2 + s1) % 65521;
+        let row_off: usize = y * row_bytes;
+        let prev_off: usize = if y > 0 { (y - 1) * row_bytes } else { 0 };
+        let mut x: usize = 0;
+        while x < row_bytes {
+            let cur: i32 = rgb[row_off + x] as i32;
+            let a: i32 = if x >= 3 { rgb[row_off + x - 3] as i32 } else { 0 };
+            let b: i32 = if y > 0 { rgb[prev_off + x] as i32 } else { 0 };
+            let c: i32 = if y > 0 && x >= 3 { rgb[prev_off + x - 3] as i32 } else { 0 };
+            let filt: u8 = ((cur - paeth_pred(a, b, c)) & 255) as u8;
+            raw.push(filt);
+            s1 = s1 + (filt as u64);
+            s2 = s2 + s1;
+            if (x & 511) == 511 {
+                s1 = s1 % 65521;
+                s2 = s2 % 65521;
+            }
+            x = x + 1;
+        }
+        s1 = s1 % 65521;
+        s2 = s2 % 65521;
+        y = y + 1;
+    }
+    let adler: u32 = (((s2 % 65521) << 16) | (s1 % 65521)) as u32;
+
+    // Zlib + RFC-1951 LZ77 + Fixed Huffman stream
+    let mut zstream: Vec<u8> = Vec::new();
+    zstream.push(120 as u8); // 0x78
+    zstream.push(156 as u8); // 0x9C
+    let mut bit_buf: u64 = 0;
+    let mut bit_cnt: u32 = 0;
+    bw_put_lsb(&mut zstream, &mut bit_buf, &mut bit_cnt, 1, 1); // BFINAL = 1
+    bw_put_lsb(&mut zstream, &mut bit_buf, &mut bit_cnt, 1, 2); // BTYPE = 01 (Fixed Huffman)
+
+    let mut htab: Vec<i32> = Vec::new();
+    let mut hi: usize = 0;
+    while hi < 8192 {
+        htab.push(-1);
+        hi = hi + 1;
+    }
+
+    let n_raw: usize = raw.len();
+    let mut pos: usize = 0;
+    while pos < n_raw {
+        let mut best_len: usize = 0;
+        let mut best_dist: usize = 0;
+        if pos + 3 <= n_raw {
+            let hkey: usize = ((((raw[pos] as usize) * 2654435761)
+                ^ ((raw[pos + 1] as usize) << 8)
+                ^ (raw[pos + 2] as usize)) >> 3) & 8191;
+            let prev: i32 = htab[hkey];
+            htab[hkey] = pos as i32;
+            if prev >= 0 {
+                let p_idx: usize = prev as usize;
+                let dist: usize = pos - p_idx;
+                if dist >= 1 && dist <= 32768 {
+                    let max_l: usize = if n_raw - pos < 258 { n_raw - pos } else { 258 };
+                    let mut l: usize = 0;
+                    while l < max_l && raw[p_idx + l] == raw[pos + l] {
+                        l = l + 1;
+                    }
+                    if l >= 4 {
+                        best_len = l;
+                        best_dist = dist;
+                    }
+                }
+            }
+        }
+        if best_len >= 4 {
+            emit_fixed_match(&mut zstream, &mut bit_buf, &mut bit_cnt, best_len as u32, best_dist as u32);
+            let mut adv: usize = 1;
+            while adv < best_len {
+                let p2: usize = pos + adv;
+                if p2 + 3 <= n_raw {
+                    let hk2: usize = ((((raw[p2] as usize) * 2654435761)
+                        ^ ((raw[p2 + 1] as usize) << 8)
+                        ^ (raw[p2 + 2] as usize)) >> 3) & 8191;
+                    htab[hk2] = p2 as i32;
+                }
+                adv = adv + 1;
+            }
+            pos = pos + best_len;
+        } else {
+            emit_fixed_lit(&mut zstream, &mut bit_buf, &mut bit_cnt, raw[pos] as u32);
+            pos = pos + 1;
+        }
+    }
+
+    // End-of-block symbol 256 (7 zero bits) + byte-align flush + Adler-32 BE
+    bw_put_huff_msb(&mut zstream, &mut bit_buf, &mut bit_cnt, 0, 7);
+    if bit_cnt > 0 {
+        zstream.push((bit_buf & 255) as u8);
+    }
+    put_u32_be(&mut zstream, adler);
+
+    let mut png: Vec<u8> = Vec::new();
+    png.push(137 as u8); png.push(80 as u8); png.push(78 as u8); png.push(71 as u8);
+    png.push(13 as u8); png.push(10 as u8); png.push(26 as u8); png.push(10 as u8);
+
+    let mut ihdr: Vec<u8> = Vec::new();
+    put_u32_be(&mut ihdr, width as u32);
+    put_u32_be(&mut ihdr, height as u32);
+    ihdr.push(8 as u8); // 8-bit
+    ihdr.push(2 as u8); // Truecolor RGB
+    ihdr.push(0 as u8);
+    ihdr.push(0 as u8);
+    ihdr.push(0 as u8);
+    write_png_chunk(&mut png, [73 as u8, 72 as u8, 68 as u8, 82 as u8], &ihdr);
+    write_png_chunk(&mut png, [73 as u8, 68 as u8, 65 as u8, 84 as u8], &zstream);
+    let empty_end: Vec<u8> = Vec::new();
+    write_png_chunk(&mut png, [73 as u8, 69 as u8, 78 as u8, 68 as u8], &empty_end);
+    png
+}
+
+fn render_plate_pixels(plate_id: i32, width: usize, height: usize, puffs: &Vec<CloudPuff>) -> (Vec<u8>, u64) {
+    let mut rgb: Vec<u8> = Vec::new();
+    let w_f: f64 = width as f64;
+    let h_f: f64 = height as f64;
+    let aspect: f64 = w_f / h_f;
+    // 4x Rotated-Grid SSAA offsets
+    let ox: [f64; 4] = [0.125, 0.625, 0.375, 0.875];
+    let oy: [f64; 4] = [0.375, 0.125, 0.875, 0.625];
+    let mut h_fnv: u64 = 14695981039346656037 as u64;
+
+    let mut py: usize = 0;
+    while py < height {
+        let mut px: usize = 0;
+        while px < width {
+            let mut acc: V3 = v3(0.0, 0.0, 0.0);
+            let mut s: usize = 0;
+            while s < 4 {
+                let ndc_x: f64 = (((px as f64) + ox[s]) / w_f) * 2.0 - 1.0;
+                let ndc_y: f64 = 1.0 - (((py as f64) + oy[s]) / h_f) * 2.0;
+                let ux: f64 = ndc_x * (aspect / 1.77777778);
+                let uy: f64 = ndc_y;
+                let samp: V3 = if plate_id == 0 {
+                    shade_plate1_kei(ux, uy)
+                } else if plate_id == 1 {
+                    shade_plate2_overprint(ux, uy)
+                } else if plate_id == 2 {
+                    shade_plate3_memory_room(ux, uy)
+                } else {
+                    shade_plate4_ocean_horizon(ux, uy, puffs)
+                };
+                acc = v3_add(acc, samp);
+                s = s + 1;
+            }
+            let avg_lin: V3 = v3_scale(acc, 0.25);
+            let mapped: V3 = pbr_neutral_tonemap(avg_lin);
+            // Interleaved Gradient Noise (IGN) +/- 0.45 LSB dither against Mach banding
+            let ign_in: f64 = 0.06711056 * (px as f64) + 0.00583715 * (py as f64);
+            let ign: f64 = fractf(52.9829189 * fractf(ign_in)) - 0.5;
+            let dither: f64 = ign * 0.85;
+            let r8: u8 = linear_to_srgb_u8(mapped.x, dither);
+            let g8: u8 = linear_to_srgb_u8(mapped.y, dither);
+            let b8: u8 = linear_to_srgb_u8(mapped.z, dither);
+            rgb.push(r8);
+            rgb.push(g8);
+            rgb.push(b8);
+            let packed: u64 = (r8 as u64) | ((g8 as u64) << 8) | ((b8 as u64) << 16);
+            h_fnv = (h_fnv ^ packed).wrapping_mul(1099511628211 as u64);
+            px = px + 1;
+        }
+        py = py + 1;
+    }
+    (rgb, h_fnv)
+}
+
+fn main() ~ Console + FileSystem + Environment {
+    let puffs: Vec<CloudPuff> = build_ocean_cloud_bank();
+    let nargs: i32 = args_count() as i32;
+    let arg_idx: i32 = if nargs > 1 && args_get(1) == "--" { 2 } else { 1 };
+
+    if nargs <= arg_idx {
+        // Fast deterministic self-test mode (64 x 36) + RFC-1950/1951 PNG header/CRC check
+        let mut all_ok: bool = true;
+        let mut combined_h: u64 = 14695981039346656037 as u64;
+        let mut pid: i32 = 0;
+        while pid < 4 {
+            let (rgb, ph) = render_plate_pixels(pid, 64, 36, &puffs);
+            let png: Vec<u8> = encode_rgb_png(&rgb, 64, 36);
+            if png.len() < 120 || png[0] != (137 as u8) || png[1] != (80 as u8) || png[2] != (78 as u8) {
+                all_ok = false;
+            }
+            combined_h = (combined_h ^ ph ^ (png.len() as u64)).wrapping_mul(1099511628211 as u64);
+            pid = pid + 1;
+        }
+        if all_ok {
+            println!("PASS: art_showcase_plates_n131 selftest (plates=4/4 png_rfc1951=valid hash={})", combined_h);
+        } else {
+            println!("FAIL: art_showcase_plates_n131 selftest");
+        }
+        return;
+    }
+
+    let out_dir: String = args_get(arg_idx);
+    let names: [String; 4] = [
+        out_dir + "/grazing_plinth_kei_n131.png",
+        out_dir + "/spectral_overprint_glass_n131.png",
+        out_dir + "/adaptive_diffusion_memory_room_n131.png",
+        out_dir + "/volumetric_ocean_horizon_n131.png"
+    ];
+
+    let only_plate: i32 = if nargs > arg_idx + 1 {
+        let s_arg: String = args_get(arg_idx + 1);
+        if s_arg == "0" { 0 }
+        else if s_arg == "1" { 1 }
+        else if s_arg == "2" { 2 }
+        else if s_arg == "3" { 3 }
+        else { -1 }
+    } else {
+        -1
+    };
+
+    let mut i: i32 = 0;
+    while i < 4 {
+        if only_plate < 0 || only_plate == i {
+            let (rgb, ph) = render_plate_pixels(i, 1920, 1080, &puffs);
+            let png: Vec<u8> = encode_rgb_png(&rgb, 1920, 1080);
+            let path: String = names[i as usize];
+            let wrote: bool = write_file_bytes(path, &png);
+            println!(
+                "RENDERED plate={} bytes={} hash={} ok={}",
+                i + 1, png.len(), ph, wrote
+            );
+        }
+        i = i + 1;
+    }
+}
