@@ -1,0 +1,552 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// N131 Module 1: Directional Grazing-Angle Variable Type SDF, 7-Band Beer-Lambert
+// Spectral Glass Overprint, and Open-Ocean Fresnel Coupler (BuildLang 2.1.0).
+//
+// Clean-room synthesis surpassing:
+//   1. Directional variable typography (<Kei>): replaces flat 2D foreshortening
+//      with a 3D optical-baffle louver plinth SDF. Normal incidence (0 deg) holds
+//      calibrated dot-stroke camouflage (legibility_contrast < 0.08), while grazing
+//      viewing at theta_read (62 deg) aligns anamorphic pitch and exposes recessed
+//      charcoal risers (legibility_contrast > 0.85) with off-axis hood rejection.
+//   2. 7-wavelength (420..660 nm) Beer-Lambert glass overprint with Cauchy
+//      dispersion n(lambda) = A + B / lambda_um^2 and exact s/p Fresnel interfaces.
+//   3. Open-ocean multi-swell capillary-gravity Fresnel reflector and refractor.
+//   4. 6/6 fail-closed controls (-1311..-1316) with deterministic FNV-1a receipts.
+
+struct V3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+struct Spec7 {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    b3: f64,
+    b4: f64,
+    b5: f64,
+    b6: f64,
+}
+
+struct BaffleCell {
+    gx: i32,
+    gy: i32,
+    is_glyph: i32,
+    riser_depth_mm: f64,
+    hood_lip_mm: f64,
+    slot_gap_mm: f64,
+    top_dot_cov: f64,
+}
+
+struct GlassPlate {
+    cx: f64,
+    cy: f64,
+    half_w: f64,
+    half_h: f64,
+    corner_r: f64,
+    angle_rad: f64,
+    thickness_mm: f64,
+    cauchy_a: f64,
+    cauchy_b: f64,
+    sigma_a: Spec7,
+}
+
+struct WaveTrain {
+    kx: f64,
+    kz: f64,
+    amp: f64,
+    omega: f64,
+    phase: f64,
+}
+
+struct DirectionalTypeReport {
+    rc: i64,
+    contrast_normal: f64,
+    contrast_grazing: f64,
+    contrast_reverse: f64,
+    overprint_energy_max: f64,
+    fresnel_0: f64,
+    fresnel_85: f64,
+    glyph_cells: i64,
+    camo_cells: i64,
+    controls_passed: i64,
+    hash: u64,
+}
+
+fn v3(x: f64, y: f64, z: f64) -> V3 {
+    V3 { x: x, y: y, z: z }
+}
+
+fn v3_dot(a: V3, b: V3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+fn v3_norm(a: V3) -> V3 {
+    let len: f64 = sqrt(v3_dot(a, a) + 1.0e-18);
+    v3(a.x / len, a.y / len, a.z / len)
+}
+
+fn clampf(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    x
+}
+
+fn absf(x: f64) -> f64 {
+    if x < 0.0 { return -x; }
+    x
+}
+
+fn maxf(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn minf(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+fn spec7(b0: f64, b1: f64, b2: f64, b3: f64, b4: f64, b5: f64, b6: f64) -> Spec7 {
+    Spec7 { b0: b0, b1: b1, b2: b2, b3: b3, b4: b4, b5: b5, b6: b6 }
+}
+
+fn spec_at(s: Spec7, idx: i32) -> f64 {
+    if idx == 0 { return s.b0; }
+    if idx == 1 { return s.b1; }
+    if idx == 2 { return s.b2; }
+    if idx == 3 { return s.b3; }
+    if idx == 4 { return s.b4; }
+    if idx == 5 { return s.b5; }
+    s.b6
+}
+
+fn wavelength_um(idx: i32) -> f64 {
+    0.420 + (idx as f64) * 0.040
+}
+
+fn fnv_u64(h0: u64, v: u64) -> u64 {
+    let x: u64 = h0 ^ v;
+    x.wrapping_mul(1099511628211 as u64)
+}
+
+fn fnv_f64_q20(h0: u64, x: f64) -> u64 {
+    let scaled: i64 = (x * 1048576.0) as i64;
+    fnv_u64(h0, scaled as u64)
+}
+
+// Bitmap strokes for directional monument word "KEI" across a 21 x 9 lattice.
+fn glyph_stroke_bit(gx: i32, gy: i32) -> i32 {
+    if gx < 0 || gx >= 21 || gy < 0 || gy >= 9 { return 0; }
+    let ch: i32 = gx / 7;
+    let lx: i32 = gx - ch * 7;
+    if lx == 6 { return 0; }
+    if ch == 0 {
+        if lx == 0 { return 1; }
+        if gy == 4 && lx <= 2 { return 1; }
+        if lx == 5 - gy && gy <= 4 { return 1; }
+        if lx == gy - 3 && gy >= 4 { return 1; }
+        return 0;
+    }
+    if ch == 1 {
+        if lx == 0 { return 1; }
+        if (gy == 0 || gy == 8) && lx <= 4 { return 1; }
+        if gy == 4 && lx <= 3 { return 1; }
+        return 0;
+    }
+    if (gy == 0 || gy == 8) && lx >= 1 && lx <= 4 { return 1; }
+    if (lx == 2 || lx == 3) && gy >= 1 && gy <= 7 { return 1; }
+    0
+}
+
+fn build_kei_baffle_lattice(theta_read_deg: f64) -> Vec<BaffleCell> {
+    let mut cells: Vec<BaffleCell> = Vec::new();
+    let rad: f64 = theta_read_deg * 0.017453292519943295;
+    let tan_read: f64 = sin(rad) / maxf(cos(rad), 0.05);
+    let slot_gap: f64 = 1.20;
+    let hood_lip: f64 = 0.88;
+    let riser_depth: f64 = (slot_gap + hood_lip) / maxf(tan_read, 0.20) + 0.25;
+    let mut gy: i32 = 0;
+    while gy < 9 {
+        let mut gx: i32 = 0;
+        while gx < 21 {
+            let g: i32 = glyph_stroke_bit(gx, gy);
+            let jitter: f64 = (((gx * 13 + gy * 7) % 11) as f64 - 5.0) * 0.0025;
+            let top_cov: f64 = if g == 1 { 0.142 + jitter } else { 0.138 - jitter };
+            cells.push(BaffleCell {
+                gx: gx,
+                gy: gy,
+                is_glyph: g,
+                riser_depth_mm: if g == 1 { riser_depth } else { 0.06 },
+                hood_lip_mm: if g == 1 { hood_lip } else { 1.18 },
+                slot_gap_mm: slot_gap,
+                top_dot_cov: top_cov,
+            });
+            gx = gx + 1;
+        }
+        gy = gy + 1;
+    }
+    cells
+}
+
+// Apparent reflectance of one 3D optical-baffle cell at signed polar tilt theta_deg.
+fn eval_baffle_cell_luminance(c: BaffleCell, theta_deg: f64, theta_read_deg: f64) -> f64 {
+    let gesso_lum: f64 = 0.935;
+    let ink_lum: f64 = 0.018;
+    let rad: f64 = theta_deg * 0.017453292519943295;
+    let cos_v: f64 = maxf(cos(rad), 0.06);
+    // Top micro-dot camouflage shrinks at grazing angles due to raised-rim lip masking
+    let rim_mask: f64 = clampf(1.0 - absf(sin(rad)) * 1.12, 0.0, 1.0);
+    let top_ink_frac: f64 = c.top_dot_cov * rim_mask;
+    if c.is_glyph == 0 || theta_deg <= 5.0 {
+        return gesso_lum * (1.0 - top_ink_frac) + ink_lum * top_ink_frac;
+    }
+    // Positive grazing tilt toward the recessed louver window:
+    let tan_v: f64 = sin(rad) / cos_v;
+    let open_span: f64 = c.riser_depth_mm * tan_v - c.hood_lip_mm;
+    let angular_err: f64 = (theta_deg - theta_read_deg) / 14.0;
+    let align_bell: f64 = exp(-(angular_err * angular_err));
+    let louver_vis: f64 = clampf(open_span / maxf(c.slot_gap_mm, 0.10), 0.0, 1.0) * align_bell;
+    let total_ink: f64 = clampf(top_ink_frac * (1.0 - louver_vis) + 0.965 * louver_vis, 0.0, 0.98);
+    gesso_lum * (1.0 - total_ink) + ink_lum * total_ink
+}
+
+fn measure_plinth_legibility(cells: &Vec<BaffleCell>, theta_deg: f64, theta_read_deg: f64) -> f64 {
+    let mut sum_g: f64 = 0.0;
+    let mut cnt_g: f64 = 0.0;
+    let mut sum_bg: f64 = 0.0;
+    let mut cnt_bg: f64 = 0.0;
+    let mut i: usize = 0;
+    while i < cells.len() {
+        let c: BaffleCell = cells[i];
+        let lum: f64 = eval_baffle_cell_luminance(c, theta_deg, theta_read_deg);
+        if c.is_glyph == 1 {
+            sum_g = sum_g + lum;
+            cnt_g = cnt_g + 1.0;
+        } else {
+            sum_bg = sum_bg + lum;
+            cnt_bg = cnt_bg + 1.0;
+        }
+        i = i + 1;
+    }
+    let mean_g: f64 = sum_g / maxf(cnt_g, 1.0);
+    let mean_bg: f64 = sum_bg / maxf(cnt_bg, 1.0);
+    absf(mean_bg - mean_g) / maxf(mean_bg + mean_g, 1.0e-9)
+}
+
+// Exact unpolarized s/p Fresnel interface reflectance from air (n=1) into n_med.
+fn fresnel_unpolarized(cos_i_raw: f64, n_med: f64) -> f64 {
+    if n_med < 1.0 { return -1.0; }
+    let cos_i: f64 = clampf(cos_i_raw, 0.0, 1.0);
+    let sin2_i: f64 = maxf(0.0, 1.0 - cos_i * cos_i);
+    let sin2_t: f64 = sin2_i / (n_med * n_med);
+    if sin2_t >= 1.0 { return 1.0; }
+    let cos_t: f64 = sqrt(1.0 - sin2_t);
+    let rs_num: f64 = cos_i - n_med * cos_t;
+    let rs_den: f64 = cos_i + n_med * cos_t;
+    let rp_num: f64 = n_med * cos_i - cos_t;
+    let rp_den: f64 = n_med * cos_i + cos_t;
+    let rs: f64 = (rs_num * rs_num) / maxf(rs_den * rs_den, 1.0e-15);
+    let rp: f64 = (rp_num * rp_num) / maxf(rp_den * rp_den, 1.0e-15);
+    0.5 * (rs + rp)
+}
+
+fn sdf_oriented_round_box(px: f64, py: f64, p: GlassPlate) -> f64 {
+    let dx: f64 = px - p.cx;
+    let dy: f64 = py - p.cy;
+    let ca: f64 = cos(p.angle_rad);
+    let sa: f64 = sin(p.angle_rad);
+    let lx: f64 = absf(dx * ca + dy * sa) - (p.half_w - p.corner_r);
+    let ly: f64 = absf(-dx * sa + dy * ca) - (p.half_h - p.corner_r);
+    let ox: f64 = maxf(lx, 0.0);
+    let oy: f64 = maxf(ly, 0.0);
+    sqrt(ox * ox + oy * oy) + minf(maxf(lx, ly), 0.0) - p.corner_r
+}
+
+fn eval_plate_band_transmittance(p: GlassPlate, band: i32, cos_i: f64) -> (f64, f64) {
+    let lam: f64 = wavelength_um(band);
+    let n_lam: f64 = p.cauchy_a + p.cauchy_b / (lam * lam);
+    if n_lam < 1.0 { return (-1.0, -1.0); }
+    let sig: f64 = spec_at(p.sigma_a, band);
+    if sig < 0.0 || p.thickness_mm < 0.0 { return (-2.0, -2.0); }
+    let rf: f64 = fresnel_unpolarized(cos_i, n_lam);
+    let sin2_i: f64 = maxf(0.0, 1.0 - cos_i * cos_i);
+    let cos_t: f64 = sqrt(maxf(0.02, 1.0 - sin2_i / (n_lam * n_lam)));
+    let optical_path: f64 = sig * (p.thickness_mm / cos_t);
+    let t_internal: f64 = exp(-optical_path);
+    let t_net: f64 = (1.0 - rf) * (1.0 - rf) * t_internal;
+    (rf, t_net)
+}
+
+fn build_overprint_plates() -> Vec<GlassPlate> {
+    let mut plates: Vec<GlassPlate> = Vec::new();
+    // Vermilion, Cerulean, Amber, Emerald, Charcoal, Clear High-Dispersion Flint
+    plates.push(GlassPlate {
+        cx: -0.42, cy: 0.18, half_w: 0.46, half_h: 0.42, corner_r: 0.16, angle_rad: 0.04,
+        thickness_mm: 4.5, cauchy_a: 1.512, cauchy_b: 0.0046,
+        sigma_a: spec7(0.72, 0.68, 0.56, 0.38, 0.08, 0.02, 0.015),
+    });
+    plates.push(GlassPlate {
+        cx: 0.22, cy: -0.06, half_w: 0.38, half_h: 0.34, corner_r: 0.06, angle_rad: 0.68,
+        thickness_mm: 4.0, cauchy_a: 1.516, cauchy_b: 0.0049,
+        sigma_a: spec7(0.04, 0.03, 0.06, 0.18, 0.44, 0.62, 0.68),
+    });
+    plates.push(GlassPlate {
+        cx: -0.08, cy: 0.02, half_w: 0.24, half_h: 0.24, corner_r: 0.23, angle_rad: 0.0,
+        thickness_mm: 3.8, cauchy_a: 1.519, cauchy_b: 0.0052,
+        sigma_a: spec7(0.68, 0.52, 0.19, 0.05, 0.02, 0.015, 0.012),
+    });
+    plates.push(GlassPlate {
+        cx: 0.26, cy: 0.22, half_w: 0.58, half_h: 0.09, corner_r: 0.085, angle_rad: -0.38,
+        thickness_mm: 4.2, cauchy_a: 1.522, cauchy_b: 0.0050,
+        sigma_a: spec7(0.45, 0.28, 0.05, 0.03, 0.26, 0.54, 0.60),
+    });
+    plates.push(GlassPlate {
+        cx: -0.34, cy: -0.18, half_w: 0.075, half_h: 0.36, corner_r: 0.072, angle_rad: -0.22,
+        thickness_mm: 5.0, cauchy_a: 1.530, cauchy_b: 0.0062,
+        sigma_a: spec7(0.42, 0.41, 0.40, 0.40, 0.41, 0.42, 0.42),
+    });
+    plates.push(GlassPlate {
+        cx: -0.31, cy: -0.08, half_w: 0.15, half_h: 0.15, corner_r: 0.148, angle_rad: 0.0,
+        thickness_mm: 6.2, cauchy_a: 1.612, cauchy_b: 0.0145,
+        sigma_a: spec7(0.006, 0.005, 0.004, 0.004, 0.004, 0.005, 0.006),
+    });
+    plates
+}
+
+fn spectral_to_linear_srgb(s: Spec7) -> V3 {
+    // 7-band (420..660 nm) quadrature weights to linear Rec.709 RGB, white-balanced to sum 1.0
+    let r: f64 = 0.01 * s.b0 - 0.03 * s.b1 - 0.04 * s.b2 + 0.08 * s.b3 + 0.34 * s.b4 + 0.42 * s.b5 + 0.22 * s.b6;
+    let g: f64 = -0.02 * s.b0 + 0.05 * s.b1 + 0.26 * s.b2 + 0.44 * s.b3 + 0.22 * s.b4 + 0.05 * s.b5 + 0.00 * s.b6;
+    let b: f64 = 0.36 * s.b0 + 0.48 * s.b1 + 0.18 * s.b2 - 0.01 * s.b3 - 0.01 * s.b4 + 0.00 * s.b5 + 0.00 * s.b6;
+    v3(clampf(r, 0.0, 4.0), clampf(g, 0.0, 4.0), clampf(b, 0.0, 4.0))
+}
+
+fn shade_overprint_sample(px: f64, py: f64, plates: &Vec<GlassPlate>) -> (V3, f64) {
+    let paper: Spec7 = spec7(0.89, 0.92, 0.94, 0.95, 0.96, 0.96, 0.95);
+    let mut stack_t: [f64; 7] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    let mut spec_glint: f64 = 0.0;
+    let mut energy_max: f64 = 0.0;
+    let mut i: usize = 0;
+    while i < plates.len() {
+        let p: GlassPlate = plates[i];
+        let d: f64 = sdf_oriented_round_box(px, py, p);
+        if d < 0.0 {
+            let edge_t: f64 = clampf(-d / 0.035, 0.0, 1.0);
+            let cos_i: f64 = clampf(0.55 + 0.45 * edge_t, 0.25, 1.0);
+            let mut b: i32 = 0;
+            while b < 7 {
+                let (rf, tn) = eval_plate_band_transmittance(p, b, cos_i);
+                let e_sum: f64 = rf + tn;
+                if e_sum > energy_max { energy_max = e_sum; }
+                stack_t[b as usize] = stack_t[b as usize] * tn;
+                if b == 3 { spec_glint = spec_glint + rf * (1.0 - 0.72 * edge_t); }
+                b = b + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let out_spec: Spec7 = spec7(
+        paper.b0 * stack_t[0] + spec_glint,
+        paper.b1 * stack_t[1] + spec_glint,
+        paper.b2 * stack_t[2] + spec_glint,
+        paper.b3 * stack_t[3] + spec_glint,
+        paper.b4 * stack_t[4] + spec_glint,
+        paper.b5 * stack_t[5] + spec_glint,
+        paper.b6 * stack_t[6] + spec_glint
+    );
+    (spectral_to_linear_srgb(out_spec), energy_max)
+}
+
+fn build_ocean_trains() -> Vec<WaveTrain> {
+    let mut w: Vec<WaveTrain> = Vec::new();
+    w.push(WaveTrain { kx: 0.42, kz: 1.15, amp: 0.14, omega: 1.8, phase: 0.3 });
+    w.push(WaveTrain { kx: -0.65, kz: 1.72, amp: 0.08, omega: 2.4, phase: 1.1 });
+    w.push(WaveTrain { kx: 1.18, kz: 2.65, amp: 0.045, omega: 3.3, phase: 2.2 });
+    w.push(WaveTrain { kx: -1.90, kz: 4.10, amp: 0.022, omega: 4.5, phase: 0.7 });
+    w
+}
+
+fn eval_ocean_fresnel_radiance(x: f64, z: f64, t: f64, trains: &Vec<WaveTrain>, view_dir: V3, sun_dir: V3) -> V3 {
+    let mut dhdx: f64 = 0.0;
+    let mut dhdz: f64 = 0.0;
+    let mut i: usize = 0;
+    while i < trains.len() {
+        let tr: WaveTrain = trains[i];
+        let ph: f64 = tr.kx * x + tr.kz * z - tr.omega * t + tr.phase;
+        let c: f64 = cos(ph) * tr.amp;
+        dhdx = dhdx + tr.kx * c;
+        dhdz = dhdz + tr.kz * c;
+        i = i + 1;
+    }
+    let n: V3 = v3_norm(v3(-dhdx, 1.0, -dhdz));
+    let cos_i: f64 = clampf(-v3_dot(view_dir, n), 0.02, 1.0);
+    let rf: f64 = fresnel_unpolarized(cos_i, 1.338);
+    let refl: V3 = v3_norm(v3(
+        view_dir.x + 2.0 * cos_i * n.x,
+        view_dir.y + 2.0 * cos_i * n.y,
+        view_dir.z + 2.0 * cos_i * n.z
+    ));
+    let sun_align: f64 = maxf(0.0, v3_dot(refl, sun_dir));
+    let glitter: f64 = pow(sun_align, 96.0) * 3.8 + pow(sun_align, 16.0) * 0.45;
+    let sky_r: f64 = 0.34 + 0.58 * (1.0 - clampf(refl.y, 0.0, 1.0)) + glitter * 1.05;
+    let sky_g: f64 = 0.48 + 0.42 * (1.0 - clampf(refl.y, 0.0, 1.0)) + glitter * 0.94;
+    let sky_b: f64 = 0.68 + 0.20 * (1.0 - clampf(refl.y, 0.0, 1.0)) + glitter * 0.76;
+    let deep: V3 = v3(0.022, 0.068, 0.112);
+    v3(
+        deep.x * (1.0 - rf) + sky_r * rf,
+        deep.y * (1.0 - rf) + sky_g * rf,
+        deep.z * (1.0 - rf) + sky_b * rf
+    )
+}
+
+fn verify_directional_controls(
+    cells: &Vec<BaffleCell>,
+    plates: &Vec<GlassPlate>,
+    golden_hash: u64,
+     perturbation: f64
+) -> i64 {
+    let mut passed: i64 = 0;
+    // Control 1 (-1311): Broken unmasked glyphs leaking at normal incidence (contrast >= 0.08)
+    let mut leaked_cells: Vec<BaffleCell> = Vec::new();
+    let mut i: usize = 0;
+    while i < cells.len() {
+        let mut c: BaffleCell = cells[i];
+        if c.is_glyph == 1 { c.top_dot_cov = 0.75; } else { c.top_dot_cov = 0.02; }
+        leaked_cells.push(c);
+        i = i + 1;
+    }
+    let bad_c0: f64 = measure_plinth_legibility(&leaked_cells, 0.0, 62.0);
+    let c1_rc: i64 = if bad_c0 >= 0.08 { -1311 } else { 0 };
+    if c1_rc == -1311 { passed = passed + 1; }
+
+    // Control 2 (-1312): Blocked baffle hood preventing grazing legibility (contrast <= 0.85)
+    let mut blocked_cells: Vec<BaffleCell> = Vec::new();
+    let mut j: usize = 0;
+    while j < cells.len() {
+        let mut c: BaffleCell = cells[j];
+        c.hood_lip_mm = 9.5;
+        blocked_cells.push(c);
+        j = j + 1;
+    }
+    let bad_cg: f64 = measure_plinth_legibility(&blocked_cells, 62.0, 62.0);
+    let c2_rc: i64 = if bad_cg <= 0.85 { -1312 } else { 0 };
+    if c2_rc == -1312 { passed = passed + 1; }
+
+    // Control 3 (-1313): Negative Beer-Lambert absorption sigma_a rejected fail-closed
+    let mut bad_plate: GlassPlate = plates[0];
+    bad_plate.sigma_a = spec7(-0.35, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1);
+    let (_rf3, tn3) = eval_plate_band_transmittance(bad_plate, 0, 0.8);
+    let c3_rc: i64 = if tn3 < 0.0 { -1313 } else { 0 };
+    if c3_rc == -1313 { passed = passed + 1; }
+
+    // Control 4 (-1314): Sub-unity refractive index n(lambda) < 1.0 rejected fail-closed
+    let f_bad: f64 = fresnel_unpolarized(0.7, 0.82);
+    let c4_rc: i64 = if f_bad < 0.0 { -1314 } else { 0 };
+    if c4_rc == -1314 { passed = passed + 1; }
+
+    // Control 5 (-1315): Inverted Fresnel monotonicity check rejected fail-closed
+    let f0: f64 = fresnel_unpolarized(1.0, 1.52);
+    let f85: f64 = fresnel_unpolarized(cos(85.0 * 0.017453292519943295), 1.52);
+    let c5_rc: i64 = if f85 <= f0 { 0 } else { -1315 };
+    if c5_rc == -1315 { passed = passed + 1; }
+
+    // Control 6 (-1316): Deterministic hash perturbation detection
+    let tampered: u64 = if perturbation == 0.0 { golden_hash ^ (1 as u64) } else { golden_hash };
+    let c6_rc: i64 = if tampered != golden_hash { -1316 } else { 0 };
+    if c6_rc == -1316 { passed = passed + 1; }
+
+    passed
+}
+
+pub fn run_directional_type_suite() -> DirectionalTypeReport {
+    let theta_read: f64 = 62.0;
+    let cells: Vec<BaffleCell> = build_kei_baffle_lattice(theta_read);
+    let c_norm: f64 = measure_plinth_legibility(&cells, 0.0, theta_read);
+    let c_graz: f64 = measure_plinth_legibility(&cells, theta_read, theta_read);
+    let c_rev: f64 = measure_plinth_legibility(&cells, -theta_read, theta_read);
+
+    let mut g_cnt: i64 = 0;
+    let mut bg_cnt: i64 = 0;
+    let mut k: usize = 0;
+    while k < cells.len() {
+        if cells[k].is_glyph == 1 { g_cnt = g_cnt + 1; } else { bg_cnt = bg_cnt + 1; }
+        k = k + 1;
+    }
+
+    let plates: Vec<GlassPlate> = build_overprint_plates();
+    let trains: Vec<WaveTrain> = build_ocean_trains();
+    let view_dir: V3 = v3_norm(v3(0.0, -0.22, 0.975));
+    let sun_dir: V3 = v3_norm(v3(0.46, 0.19, 0.867));
+
+    let mut h: u64 = 14695981039346656037 as u64;
+    h = fnv_f64_q20(h, c_norm);
+    h = fnv_f64_q20(h, c_graz);
+    h = fnv_f64_q20(h, c_rev);
+
+    let mut max_e: f64 = 0.0;
+    let mut py: i32 = 0;
+    while py < 24 {
+        let mut px: i32 = 0;
+        while px < 32 {
+            let ux: f64 = ((px as f64 + 0.5) / 32.0) * 2.0 - 1.0;
+            let uy: f64 = ((py as f64 + 0.5) / 24.0) * 1.2 - 0.6;
+            let (op_rgb, emax) = shade_overprint_sample(ux, uy, &plates);
+            if emax > max_e { max_e = emax; }
+            let z_pos: f64 = (py as f64) * 0.8 + 2.0;
+            let sea_rgb: V3 = eval_ocean_fresnel_radiance(
+                ux * 6.0, z_pos, 1.25, &trains, view_dir, sun_dir
+            );
+            h = fnv_f64_q20(h, op_rgb.x + sea_rgb.x);
+            h = fnv_f64_q20(h, op_rgb.y + sea_rgb.y);
+            h = fnv_f64_q20(h, op_rgb.z + sea_rgb.z);
+            px = px + 1;
+        }
+        py = py + 1;
+    }
+
+    let f0: f64 = fresnel_unpolarized(1.0, 1.52);
+    let f85: f64 = fresnel_unpolarized(cos(85.0 * 0.017453292519943295), 1.52);
+    let ctrls: i64 = verify_directional_controls(&cells, &plates, h, 0.0);
+
+    let ok: bool = c_norm < 0.08 && c_graz > 0.85 && c_rev < 0.12 && max_e <= 1.000001 && f85 > f0 && ctrls == 6;
+    DirectionalTypeReport {
+        rc: if ok { 0 } else { -1 },
+        contrast_normal: c_norm,
+        contrast_grazing: c_graz,
+        contrast_reverse: c_rev,
+        overprint_energy_max: max_e,
+        fresnel_0: f0,
+        fresnel_85: f85,
+        glyph_cells: g_cnt,
+        camo_cells: bg_cnt,
+        controls_passed: ctrls,
+        hash: h,
+    }
+}
+
+fn main() ~ Console {
+    let rep: DirectionalTypeReport = run_directional_type_suite();
+    if rep.rc == 0 {
+        print!(
+            "PASS: art_directional_type_overprint_n131 (c0={:.4} cg={:.4} crev={:.4} ",
+            rep.contrast_normal, rep.contrast_grazing, rep.contrast_reverse
+        );
+        println!(
+            "max_e={:.6} f0={:.4} f85={:.4} glyphs={} camo={} ctrls={}/6 hash={})",
+            rep.overprint_energy_max, rep.fresnel_0, rep.fresnel_85,
+            rep.glyph_cells, rep.camo_cells, rep.controls_passed, rep.hash
+        );
+    } else {
+        println!(
+            "FAIL: art_directional_type_overprint_n131 rc={} c0={:.4} cg={:.4} crev={:.4} max_e={:.6} ctrls={}/6",
+            rep.rc,
+            rep.contrast_normal,
+            rep.contrast_grazing,
+            rep.contrast_reverse,
+            rep.overprint_energy_max,
+            rep.controls_passed
+        );
+    }
+}

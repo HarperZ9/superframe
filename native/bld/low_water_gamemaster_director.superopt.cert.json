@@ -1,0 +1,501 @@
+{
+  "schema": "buildlang.superopt-cert/v1",
+  "target": "c",
+  "mir_before_sha256": "21882d8f011953565f48c0d642831d5385d84e339cd91f07c3c77463f0aaab9e",
+  "mir_after_sha256": "cb796e12554891d60ff89906dec7fb2af4ed29496a21d069c8d6d25c7a461a9d",
+  "functions_visited": 29,
+  "rewrites_applied": 13,
+  "total_cost_before": 31,
+  "total_cost_after": 2,
+  "verified": true,
+  "steps": [
+    {
+      "function": "verify_quest_dag",
+      "block_id": 7,
+      "stmt_index": 4,
+      "dest_local": 17,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "DerefLoad": {
+          "ptr": {
+            "Local": 1
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 13,
+          "equivalent": {
+            "DerefLoad": {
+              "ptr": {
+                "Local": 1
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "verify_quest_dag",
+      "block_id": 7,
+      "stmt_index": 5,
+      "dest_local": 18,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "IndexLoad": {
+          "base": {
+            "Local": 13
+          },
+          "index": {
+            "Local": 9
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 14,
+          "equivalent": {
+            "IndexLoad": {
+              "base": {
+                "Local": 13
+              },
+              "index": {
+                "Local": 9
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "verify_quest_dag",
+      "block_id": 34,
+      "stmt_index": 0,
+      "dest_local": 51,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "DerefLoad": {
+          "ptr": {
+            "Local": 1
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 47,
+          "equivalent": {
+            "DerefLoad": {
+              "ptr": {
+                "Local": 1
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "verify_quest_dag",
+      "block_id": 34,
+      "stmt_index": 1,
+      "dest_local": 52,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "IndexLoad": {
+          "base": {
+            "Local": 47
+          },
+          "index": {
+            "Local": 43
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 48,
+          "equivalent": {
+            "IndexLoad": {
+              "base": {
+                "Local": 47
+              },
+              "index": {
+                "Local": 43
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_sandboxed_npc_vm",
+      "block_id": 17,
+      "stmt_index": 0,
+      "dest_local": 32,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "FieldLoad": {
+          "base": {
+            "Local": 19
+          },
+          "field_name": "cost_fuel"
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 29,
+          "equivalent": {
+            "FieldLoad": {
+              "base": {
+                "Local": 19
+              },
+              "field_name": "cost_fuel"
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_sandboxed_npc_vm",
+      "block_id": 25,
+      "stmt_index": 0,
+      "dest_local": 51,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "FieldLoad": {
+          "base": {
+            "Local": 19
+          },
+          "field_name": "opcode"
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 39,
+          "equivalent": {
+            "FieldLoad": {
+              "base": {
+                "Local": 19
+              },
+              "field_name": "opcode"
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_sandboxed_npc_vm",
+      "block_id": 29,
+      "stmt_index": 0,
+      "dest_local": 68,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "FieldLoad": {
+          "base": {
+            "Local": 19
+          },
+          "field_name": "opcode"
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 39,
+          "equivalent": {
+            "FieldLoad": {
+              "base": {
+                "Local": 19
+              },
+              "field_name": "opcode"
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_sandboxed_npc_vm",
+      "block_id": 37,
+      "stmt_index": 0,
+      "dest_local": 91,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "FieldLoad": {
+          "base": {
+            "Local": 19
+          },
+          "field_name": "opcode"
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 39,
+          "equivalent": {
+            "FieldLoad": {
+              "base": {
+                "Local": 19
+              },
+              "field_name": "opcode"
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_sandboxed_npc_vm",
+      "block_id": 44,
+      "stmt_index": 3,
+      "dest_local": 80,
+      "rule": "R9_INT_MUL_POW2_SHL",
+      "before": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "Local": 79
+          },
+          "right": {
+            "Int": [
+              256,
+              {
+                "Int": [
+                  "I64",
+                  true
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "after": {
+        "BinOp": {
+          "op": "Shl",
+          "left": {
+            "Local": 79
+          },
+          "right": {
+            "Int": [
+              8,
+              {
+                "Int": [
+                  "I64",
+                  true
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 1,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_sandboxed_npc_vm",
+      "block_id": 46,
+      "stmt_index": 4,
+      "dest_local": 87,
+      "rule": "R9_INT_MUL_POW2_SHL",
+      "before": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "Local": 86
+          },
+          "right": {
+            "Int": [
+              512,
+              {
+                "Int": [
+                  "I64",
+                  true
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "after": {
+        "BinOp": {
+          "op": "Shl",
+          "left": {
+            "Local": 86
+          },
+          "right": {
+            "Int": [
+              9,
+              {
+                "Int": [
+                  "I64",
+                  true
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 1,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_sandboxed_npc_vm",
+      "block_id": 49,
+      "stmt_index": 0,
+      "dest_local": 101,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "FieldLoad": {
+          "base": {
+            "Local": 19
+          },
+          "field_name": "opcode"
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 39,
+          "equivalent": {
+            "FieldLoad": {
+              "base": {
+                "Local": 19
+              },
+              "field_name": "opcode"
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "run_gamemaster_director_suite",
+      "block_id": 50,
+      "stmt_index": 16,
+      "dest_local": 138,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "IndexLoad": {
+          "base": {
+            "Local": 8
+          },
+          "index": {
+            "Int": [
+              0,
+              {
+                "Int": [
+                  "I32",
+                  true
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 135,
+          "equivalent": {
+            "IndexLoad": {
+              "base": {
+                "Local": 8
+              },
+              "index": {
+                "Int": [
+                  0,
+                  {
+                    "Int": [
+                      "I32",
+                      true
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 3,
+      "stmt_index": 0,
+      "dest_local": 18,
+      "rule": "R29_REDUNDANT_LOAD_FOLD",
+      "before": {
+        "FieldLoad": {
+          "base": {
+            "Local": 1
+          },
+          "field_name": "rc"
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 3,
+          "equivalent": {
+            "FieldLoad": {
+              "base": {
+                "Local": 1
+              },
+              "field_name": "rc"
+            }
+          }
+        }
+      },
+      "cost_before": 2,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    }
+  ],
+  "cert_sha256": "0494d2645e0ddfc9786de499f7ef0321bbdfb9a0104c69ec0baec6cd8167ab31"
+}
