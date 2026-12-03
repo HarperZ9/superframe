@@ -1,0 +1,64 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// N138 GPU Compute Shader for Coupled Drucker-Prager Granular Slope, Lekner-Dorfman
+// Wet-Porosity Darkening, Lamp-Cone Weather Gating, and Snell-Beer-Lambert Caustics.
+// Emits verified SPIR-V, DX12 HLSL, GLSL, WGSL, and buildlang.gpu-tv-cert/v1.
+
+#[compute(workgroup_size = [8, 8, 1])]
+fn cs_granular_wet_caustics_n138(
+    width: u32,
+    height: u32,
+    tan_repose_q16: u32,
+    lamp_cone_cos_q16: u32,
+    sand_h_q16: &[u32],
+    water_h_q16: &[u32],
+    moisture_q16: &[u32],
+    dry_albedo_q16: &[u32],
+    lamp_cos_q16: &[u32],
+    out_wet_albedo_q16: &mut [u32],
+    out_caustic_q16: &mut [u32],
+    out_avalanche_q16: &mut [u32],
+    out_weather_mask_q16: &mut [u32]
+) ~ Gpu {
+    let x = gl_GlobalInvocationID.x;
+    let y = gl_GlobalInvocationID.y;
+    if x < width {
+        if y < height {
+            let idx = y.wrapping_mul(width).wrapping_add(x);
+            let hs = sand_h_q16[idx];
+            let hw = water_h_q16[idx];
+            let moist = moisture_q16[idx];
+            let dry_a = dry_albedo_q16[idx];
+            let l_cos = lamp_cos_q16[idx];
+
+            // 1. Lekner-Dorfman wet-porosity darkening in Q16 fixed-point:
+            //    r_int = (28836 * moist) >> 16; wet_a = (dry_a * (65536 - r_int)) / (65536 - ((r_int * dry_a) >> 16))
+            let r_int = (28836u32.wrapping_mul(moist)) >> 16u32;
+            let num = dry_a.wrapping_mul(65536u32.wrapping_sub(r_int));
+            let den_sub = (r_int.wrapping_mul(dry_a)) >> 16u32;
+            let den = if den_sub < 65000u32 { 65536u32.wrapping_sub(den_sub) } else { 536u32 };
+            let wet_a = num / den;
+
+            // 2. Neighbor Drucker-Prager excess slope check
+            let right_x = if x.wrapping_add(1u32) < width { x.wrapping_add(1u32) } else { x };
+            let r_idx = y.wrapping_mul(width).wrapping_add(right_x);
+            let hs_r = sand_h_q16[r_idx];
+            let diff_s = if hs >= hs_r { hs.wrapping_sub(hs_r) } else { hs_r.wrapping_sub(hs) };
+            let aval = if diff_s > tan_repose_q16 { diff_s.wrapping_sub(tan_repose_q16) >> 2u32 } else { 0u32 };
+
+            // 3. Snell-Fresnel Jacobian bottom caustic factor in shallow water
+            let hw_r = water_h_q16[r_idx];
+            let curv = if hw >= hw_r { hw.wrapping_sub(hw_r) } else { hw_r.wrapping_sub(hw) };
+            let caustic = if hw > 64u32 { 65536u32.wrapping_add(curv >> 1u32) } else { 65536u32 };
+
+            // 4. Lamp-is-the-weather cone gate: strictly 0 outside lamp cone!
+            let w_mask = if l_cos > lamp_cone_cos_q16 { l_cos.wrapping_sub(lamp_cone_cos_q16) } else { 0u32 };
+
+            out_wet_albedo_q16[idx] = wet_a;
+            out_caustic_q16[idx] = caustic;
+            out_avalanche_q16[idx] = aval;
+            out_weather_mask_q16[idx] = w_mask;
+        }
+    }
+}

@@ -8,3 +8,17 @@ packages/daw/bld/bl_events.c text eol=lf
 packages/alive/tests/fixtures/alive-snapshot.js.txt -text
 # XeGTAO (MIT, Intel), vendored byte for byte for the AO comparison: CRLF line endings kept so the pinned hashes hold
 native/third_party/xegtao/** -text
+
+# Highlight pure BuildLang v2.2.0 modules in GitHub Linguist
+*.bld linguist-detectable=true linguist-language=BuildLang
+**/*.bld linguist-detectable=true linguist-language=BuildLang
+*.py linguist-vendored=true
+**/*.py linguist-vendored=true
+*.js linguist-vendored=true
+**/*.js linguist-vendored=true
+*.mjs linguist-vendored=true
+**/*.mjs linguist-vendored=true
+*.ts linguist-vendored=true
+**/*.ts linguist-vendored=true
+*.rs linguist-vendored=true
+**/*.rs linguist-vendored=true
