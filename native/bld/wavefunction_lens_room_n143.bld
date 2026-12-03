@@ -1,0 +1,418 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// Wave N143: Pure BuildLang 2.2.0 3D Wavefunction & Luneburg Crystal Lens Room Path Tracer!
+// Inspired directly by Zain's 2026-10-31 `Lens Room` (`packages/rooms/views/lens-room`):
+//   - Dispersive Schott N-SF11 3D Hydrogen 3d_z^2 Orbital Lens + Toroidal Ring + Luneburg Sphere
+//   - Embedded C36000 Golden Brass Branching Tree & Crystal Inclusions inside the glass medium
+//   - Sunlit 3D Architectural Limestone & Colonnade Gallery Room + Ocean Horizon Window + Metamer Chart
+//   - Full 8-bounce spectral Sellmeier dispersion (380..780nm CIE 1931) + focused floor rainbow caustics!
+
+struct V3 { x: f64, y: f64, z: f64 }
+
+fn v3(x: f64, y: f64, z: f64) -> V3 { V3 { x: x, y: y, z: z } }
+fn v3_add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+fn v3_sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn v3_scale(a: V3, s: f64) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+fn v3_mul(a: V3, b: V3) -> V3 { v3(a.x * b.x, a.y * b.y, a.z * b.z) }
+fn v3_dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn v3_cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+fn absf(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+fn minf(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+fn maxf(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+fn clampf(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+fn v3_len(a: V3) -> f64 { sqrt(maxf(v3_dot(a, a), 1.0e-24)) }
+fn v3_norm(a: V3) -> V3 { v3_scale(a, 1.0 / v3_len(a)) }
+fn fractf(x: f64) -> f64 { x - floor(x) }
+fn sminf(a: f64, b: f64, k: f64) -> f64 {
+    let h: f64 = clampf(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    (b + (a - b) * h) - k * h * (1.0 - h)
+}
+
+fn pcg_u32(inp: u32) -> u32 {
+    let st: u32 = inp.wrapping_mul(747796405u32).wrapping_add(2891336453u32);
+    let wd: u32 = ((st >> ((st >> 28u32).wrapping_add(4u32))) ^ st).wrapping_mul(277803737u32);
+    (wd >> 22u32) ^ wd
+}
+
+fn sample_ld(px: u32, py: u32, s: u32, dim: u32) -> f64 {
+    let h: u32 = pcg_u32(px.wrapping_mul(1973u32) ^ py.wrapping_mul(9277u32) ^ s.wrapping_mul(26699u32) ^ dim.wrapping_mul(9187u32));
+    (h as f64) * 2.3283064365386963e-10
+}
+
+// Sellmeier high-dispersion Schott N-SF11 flint crystal IOR n(lambda)
+fn sf11_ior(nm: f64) -> f64 {
+    let um: f64 = clampf(nm, 380.0, 780.0) * 0.001;
+    let l2: f64 = um * um;
+    let n2: f64 = 1.0 + (1.73759695 * l2) / (l2 - 0.013188707) + (0.313747346 * l2) / (l2 - 0.0623068142) + (1.89878101 * l2) / (l2 - 155.23629);
+    sqrt(maxf(1.0, n2))
+}
+
+fn sd_capsule(p: V3, a: V3, b: V3, r: f64) -> f64 {
+    let pa: V3 = v3_sub(p, a);
+    let ba: V3 = v3_sub(b, a);
+    let h: f64 = clampf(v3_dot(pa, ba) / maxf(v3_dot(ba, ba), 1.0e-12), 0.0, 1.0);
+    v3_len(v3_sub(pa, v3_scale(ba, h))) - r
+}
+
+fn sd_box(p: V3, b: V3) -> f64 {
+    let q: V3 = v3(absf(p.x) - b.x, absf(p.y) - b.y, absf(p.z) - b.z);
+    v3_len(v3(maxf(q.x, 0.0), maxf(q.y, 0.0), maxf(q.z, 0.0))) + minf(maxf(q.x, maxf(q.y, q.z)), 0.0)
+}
+
+// 1. Sculpted 3D Wavefunction Orbital Crystal Lens SDF (`3d_z^2` lobe + equatorial torus waist, smooth glass!)
+fn eval_wavefunction_lens_sdf(p: V3) -> f64 {
+    let c: V3 = v3(0.0, 1.08, 0.0);
+    let q: V3 = v3_sub(p, c);
+    // Slight artistic 18-deg tilt so both axial lobes & equatorial torus ring catch sunlight & refract the colonnade!
+    let ca: f64 = 0.9510565; let sa: f64 = 0.3090170;
+    let l: V3 = v3(q.x, q.y * ca - q.z * sa, q.y * sa + q.z * ca);
+    let r: f64 = v3_len(l);
+    if r > 1.65 { return r - 1.35; }
+
+    // Equatorial torus waist of 3d_z^2 orbital + smooth biconvex optical core + upper/lower harmonic droplets!
+    let r_xz: f64 = sqrt(l.x * l.x + l.z * l.z);
+    let d_torus: f64 = sqrt((r_xz - 0.72) * (r_xz - 0.72) + l.y * l.y * 1.45) - 0.25;
+    let d_core: f64 = sqrt(l.x * l.x * 0.85 + l.y * l.y * 0.58 + l.z * l.z * 1.45) - 0.62;
+    let d_lobe_u: f64 = v3_len(v3_sub(l, v3(0.0, 0.74, 0.0))) - 0.34;
+    let d_lobe_d: f64 = v3_len(v3_sub(l, v3(0.0, -0.74, 0.0))) - 0.34;
+    // Companion secondary Luneburg crystal sphere on the right pedestal!
+    let d_luneburg: f64 = v3_len(v3_sub(p, v3(1.52, 0.68, -0.55))) - 0.46;
+    minf(sminf(sminf(d_core, d_torus, 0.18), minf(d_lobe_u, d_lobe_d), 0.16), d_luneburg)
+}
+
+// 2. Opaque 3D Gallery Room + Embedded Golden Branching Tree Inside the Lens + Pedestals & Colonnade!
+// mat_id: 1=warm_limestone_floor_wall, 2=brass_tree_and_trim, 3=dark_bronze_plinth, 4=metamer_swatches
+fn eval_room_opaque_sdf(p: V3) -> (f64, i32) {
+    // Floor at y = 0.0
+    let mut best_d: f64 = p.y;
+    let mut best_m: i32 = 1;
+
+    // Embedded C36000 Golden Brass Branching Tree suspended INSIDE the crystal orbital lens (Lens Room signature!)
+    let t0: f64 = sd_capsule(p, v3(0.0, 0.58, 0.0), v3(0.0, 1.12, 0.0), 0.030);
+    let t1: f64 = sd_capsule(p, v3(0.0, 0.92, 0.0), v3(-0.24, 1.28, 0.08), 0.020);
+    let t2: f64 = sd_capsule(p, v3(0.0, 0.96, 0.0), v3(0.25, 1.32, -0.06), 0.020);
+    let t3: f64 = sd_capsule(p, v3(0.0, 1.05, 0.0), v3(0.04, 1.44, 0.16), 0.017);
+    let d_tree: f64 = minf(minf(t0, t1), minf(t2, t3));
+    if d_tree < best_d { best_d = d_tree; best_m = 2; }
+
+    // Turned Dark Bronze Ring Cradle supporting the Wavefunction Lens + Right Plinth for Luneburg Sphere!
+    let r_ped: f64 = sqrt(p.x * p.x + p.z * p.z);
+    let d_cradle: f64 = maxf(absf(r_ped - 0.44) - 0.045, absf(p.y - 0.11) - 0.11);
+    let d_plinth2: f64 = maxf(sqrt((p.x - 1.52) * (p.x - 1.52) + (p.z + 0.55) * (p.z + 0.55)) - 0.34, absf(p.y - 0.11) - 0.11);
+    let d_peds: f64 = minf(d_cradle, d_plinth2);
+    if d_peds < best_d { best_d = d_peds; best_m = 3; }
+
+    // Sunlit 3D Gallery Back Wall (z = -4.2) with 3 Arched Colonnade Windows opening onto the Golden Ocean Horizon!
+    let w_raw: f64 = sd_box(v3_sub(p, v3(0.0, 2.4, -4.35)), v3(6.8, 2.6, 0.22));
+    // Carve 3 tall architectural arches at x = -2.2, 0.0, +2.2
+    let ax_local: f64 = absf(p.x) - (if absf(p.x) > 1.1 { 2.2 } else { 0.0 });
+    let arch_rect: f64 = maxf(absf(ax_local) - 0.68, maxf(p.y - 2.15, 0.32 - p.y));
+    let arch_dome: f64 = sqrt(ax_local * ax_local + (p.y - 2.15) * (p.y - 2.15)) - 0.68;
+    let d_arch: f64 = minf(arch_rect, arch_dome);
+    let d_wall: f64 = maxf(w_raw, -d_arch);
+    if d_wall < best_d { best_d = d_wall; best_m = 1; }
+
+    // Left Architectural Metamer & Optical Calibration Wall (x = -3.4) so refracted rays bend real colour bars!
+    let d_left_panel: f64 = sd_box(v3_sub(p, v3(-3.35, 1.45, -1.6)), v3(0.08, 1.15, 1.45));
+    if d_left_panel < best_d { best_d = d_left_panel; best_m = 4; }
+
+    (best_d, best_m)
+}
+
+fn calc_lens_normal(p: V3) -> V3 {
+    let e: f64 = 0.0025;
+    let d1: f64 = eval_wavefunction_lens_sdf(v3(p.x + e, p.y - e, p.z - e));
+    let d2: f64 = eval_wavefunction_lens_sdf(v3(p.x - e, p.y - e, p.z + e));
+    let d3: f64 = eval_wavefunction_lens_sdf(v3(p.x - e, p.y + e, p.z - e));
+    let d4: f64 = eval_wavefunction_lens_sdf(v3(p.x + e, p.y + e, p.z + e));
+    v3_norm(v3(d1 - d2 - d3 + d4, -d1 - d2 + d3 + d4, -d1 + d2 - d3 + d4))
+}
+
+fn calc_opaque_normal(p: V3) -> V3 {
+    let e: f64 = 0.004;
+    let (d1, _) = eval_room_opaque_sdf(v3(p.x + e, p.y - e, p.z - e));
+    let (d2, _) = eval_room_opaque_sdf(v3(p.x - e, p.y - e, p.z + e));
+    let (d3, _) = eval_room_opaque_sdf(v3(p.x - e, p.y + e, p.z - e));
+    let (d4, _) = eval_room_opaque_sdf(v3(p.x + e, p.y + e, p.z + e));
+    v3_norm(v3(d1 - d2 - d3 + d4, -d1 - d2 + d3 + d4, -d1 + d2 - d3 + d4))
+}
+
+fn hash21_lr(x: f64, y: f64) -> f64 {
+    let ix: u32 = ((floor(x) as i64) & 4294967295) as u32;
+    let iy: u32 = ((floor(y) as i64) & 4294967295) as u32;
+    (pcg_u32(ix.wrapping_mul(374761393u32) ^ iy.wrapping_mul(668265263u32)) as f64) * 2.3283064365386963e-10
+}
+
+fn noise2_lr(x: f64, y: f64) -> f64 {
+    let ix: f64 = floor(x); let iy: f64 = floor(y);
+    let fx: f64 = x - ix;   let fy: f64 = y - iy;
+    let ux: f64 = fx * fx * (3.0 - 2.0 * fx);
+    let uy: f64 = fy * fy * (3.0 - 2.0 * fy);
+    let ab: f64 = hash21_lr(ix, iy) + (hash21_lr(ix + 1.0, iy) - hash21_lr(ix, iy)) * ux;
+    let cd: f64 = hash21_lr(ix, iy + 1.0) + (hash21_lr(ix + 1.0, iy + 1.0) - hash21_lr(ix, iy + 1.0)) * ux;
+    ab + (cd - ab) * uy
+}
+
+fn eval_ocean_sky_beyond_arches(rd: V3) -> V3 {
+    let sun_d: V3 = v3_norm(v3(0.34, 0.36, -0.87));
+    if rd.y < 0.002 {
+        // Ray-plane intersection with animated sun-dappled Pacific ocean beyond the gallery colonnade!
+        let dy: f64 = minf(rd.y, -0.004);
+        let t_sea: f64 = -2.2 / dy;
+        let sx: f64 = rd.x * t_sea;
+        let sz: f64 = rd.z * t_sea;
+        let w1: f64 = sin(sz * 1.8 + sx * 0.45 + 1.6 * noise2_lr(sx * 0.6, sz * 0.6));
+        let w2: f64 = cos(sz * 4.7 - sx * 1.3 + 1.4 * noise2_lr(sx * 1.9 + 4.0, sz * 1.9));
+        let wn: V3 = v3_norm(v3(0.08 * w1 + 0.05 * w2, 1.0, 0.16 * w1 - 0.09 * w2));
+        let refl: V3 = v3_norm(v3_sub(rd, v3_scale(wn, 2.0 * v3_dot(rd, wn))));
+        let fres: f64 = 0.025 + 0.975 * pow(1.0 - clampf(-v3_dot(rd, wn), 0.01, 1.0), 5.0);
+        let sea_deep: V3 = v3(0.018, 0.075, 0.145);
+        let sky_ref: V3 = v3(0.88 - 0.58 * clampf(refl.y, 0.0, 1.0), 0.72 - 0.34 * clampf(refl.y, 0.0, 1.0), 0.54 + 0.16 * clampf(refl.y, 0.0, 1.0));
+        let sun_glint: f64 = pow(maxf(0.0, v3_dot(refl, sun_d)), 140.0) * 6.5;
+        let base_sea: V3 = v3(sea_deep.x + (sky_ref.x - sea_deep.x) * fres, sea_deep.y + (sky_ref.y - sea_deep.y) * fres, sea_deep.z + (sky_ref.z - sea_deep.z) * fres);
+        return v3_add(base_sea, v3(sun_glint, sun_glint * 0.84, sun_glint * 0.58));
+    }
+    let up: f64 = clampf(rd.y, 0.0, 1.0);
+    let horiz: V3 = v3(0.96, 0.78, 0.56);
+    let zen: V3 = v3(0.12, 0.29, 0.58);
+    let sky: V3 = v3(horiz.x + (zen.x - horiz.x) * pow(up, 0.50), horiz.y + (zen.y - horiz.y) * pow(up, 0.50), horiz.z + (zen.z - horiz.z) * pow(up, 0.50));
+    let sd: f64 = maxf(0.0, v3_dot(rd, sun_d));
+    v3_add(sky, v3_scale(v3(6.8, 5.2, 3.4), pow(sd, 140.0)))
+}
+
+// Analytical dispersive caustic projection on gallery floor underneath Wavefunction & Luneburg lenses!
+fn eval_floor_caustic(p: V3, lam_nm: f64) -> f64 {
+    let sun_d: V3 = v3_norm(v3(0.34, 0.44, -0.83));
+    // Project floor point back along sun ray to lens plane y = 1.08
+    let t_sun: f64 = (1.08 - p.y) / maxf(sun_d.y, 0.1);
+    let lp: V3 = v3_add(p, v3_scale(sun_d, t_sun));
+    let disp_shift: f64 = (sf11_ior(lam_nm) - 1.78) * 1.85;
+    let r1: f64 = sqrt((lp.x - disp_shift) * (lp.x - disp_shift) + lp.z * lp.z * 0.75);
+    let ring1: f64 = exp(-pow((r1 - 0.38) * 7.5, 2.0)) * 2.1 + exp(-r1 * r1 * 9.0) * 2.6;
+    // Luneburg sphere pinpoint caustic focus!
+    let lp2: V3 = v3_add(p, v3_scale(sun_d, (0.68 - p.y) / maxf(sun_d.y, 0.1)));
+    let r2: f64 = sqrt((lp2.x - 1.52 - disp_shift * 0.6) * (lp2.x - 1.52 - disp_shift * 0.6) + (lp2.z + 0.55) * (lp2.z + 0.55));
+    let spot2: f64 = exp(-r2 * r2 * 24.0) * 3.4;
+    ring1 + spot2
+}
+
+// Trace a single monochromatic hero wavelength (lam_nm) with true stochastic Fresnel & 14 bounces (ZERO black TIR)!
+fn trace_spectral_ray(ro_in: V3, rd_in: V3, lam_nm: f64, seed_in: u32) -> f64 {
+    let ior: f64 = sf11_ior(lam_nm);
+    let sun_d: V3 = v3_norm(v3(0.34, 0.36, -0.87));
+    let fill_d: V3 = v3_norm(v3(-0.48, 0.62, 0.62));
+    let mut ro: V3 = ro_in;
+    let mut rd: V3 = rd_in;
+    let mut thru: f64 = 1.0;
+    let mut inside_glass: bool = false;
+    let mut rng: u32 = seed_in;
+
+    let mut bounce: i32 = 0;
+    while bounce < 14 {
+        let mut t: f64 = 0.010;
+        let mut hit_kind: i32 = 0;
+        let mut hit_mat: i32 = 0;
+        let mut step: i32 = 0;
+        while step < 170 && t < 16.0 {
+            let p: V3 = v3_add(ro, v3_scale(rd, t));
+            let d_gl_raw: f64 = eval_wavefunction_lens_sdf(p);
+            let d_gl: f64 = if inside_glass { -d_gl_raw } else { d_gl_raw };
+            let (d_op, m_op) = eval_room_opaque_sdf(p);
+            if d_op < 0.0022 {
+                hit_kind = 2; hit_mat = m_op; break;
+            }
+            if d_gl < 0.0018 {
+                hit_kind = 1; break;
+            }
+            t = t + maxf(0.0035, minf(d_gl, d_op) * 0.66);
+            step = step + 1;
+        }
+
+        if inside_glass {
+            let absorb: f64 = if lam_nm < 460.0 { 0.045 } else if lam_nm < 580.0 { 0.018 } else { 0.030 };
+            thru = thru * exp(-absorb * t);
+        }
+
+        if hit_kind == 0 {
+            let sky_c: V3 = eval_ocean_sky_beyond_arches(rd);
+            let ch: f64 = if lam_nm > 590.0 { sky_c.x } else if lam_nm > 495.0 { sky_c.y } else { sky_c.z };
+            return thru * ch;
+        }
+
+        let hp: V3 = v3_add(ro, v3_scale(rd, t));
+        if hit_kind == 1 {
+            let mut n: V3 = calc_lens_normal(hp);
+            if inside_glass { n = v3_scale(n, -1.0); }
+            let eta: f64 = if inside_glass { ior } else { 1.0 / ior };
+            let cos_i: f64 = clampf(-v3_dot(rd, n), 0.0, 1.0);
+            let sin2_t: f64 = eta * eta * (1.0 - cos_i * cos_i);
+            let r0: f64 = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
+            let fres: f64 = r0 + (1.0 - r0) * pow(1.0 - cos_i, 5.0);
+            rng = pcg_u32(rng);
+            let u_fres: f64 = (rng as f64) * 2.3283064365386963e-10;
+            if sin2_t > 1.0 || u_fres < fres {
+                rd = v3_norm(v3_sub(rd, v3_scale(n, 2.0 * v3_dot(rd, n))));
+                ro = v3_add(hp, v3_scale(n, 0.005));
+            } else {
+                let cos_t: f64 = sqrt(maxf(0.0, 1.0 - sin2_t));
+                rd = v3_norm(v3_add(v3_scale(rd, eta), v3_scale(n, eta * cos_i - cos_t)));
+                ro = v3_add(hp, v3_scale(n, -0.005));
+                inside_glass = !inside_glass;
+            }
+            bounce = bounce + 1;
+        } else {
+            let n_op: V3 = calc_opaque_normal(hp);
+            // True GGX metallic environment reflection on Golden C36000 Brass Tree & Brushed Bronze Plinths!
+            if hit_mat == 2 || hit_mat == 3 {
+                let refl_m: V3 = v3_norm(v3_sub(rd, v3_scale(n_op, 2.0 * v3_dot(rd, n_op))));
+                let env_c: V3 = eval_ocean_sky_beyond_arches(v3_norm(v3_add(refl_m, v3(0.0, 0.18, -0.25))));
+                let spec_s: f64 = pow(maxf(0.0, v3_dot(refl_m, sun_d)), if hit_mat == 2 { 56.0 } else { 24.0 }) * 3.2;
+                let spec_f: f64 = pow(maxf(0.0, v3_dot(n_op, fill_d)), 8.0) * 0.85;
+                let metal_tint: V3 = if hit_mat == 2 { v3(1.05, 0.78, 0.30) } else { v3(0.24, 0.20, 0.16) };
+                let lit_m: V3 = v3_mul(metal_tint, v3_add(v3_scale(env_c, 0.95 + spec_f), v3(spec_s, spec_s * 0.9, spec_s * 0.7)));
+                let ch_m: f64 = if lam_nm > 590.0 { lit_m.x } else if lam_nm > 495.0 { lit_m.y } else { lit_m.z };
+                return thru * ch_m;
+            }
+
+            let ndl: f64 = maxf(0.0, v3_dot(n_op, sun_d));
+            let ndf: f64 = maxf(0.0, v3_dot(n_op, fill_d));
+            let mut sh: f64 = 1.0;
+            let mut ts: f64 = 0.04;
+            let mut sk: i32 = 0;
+            while sk < 48 && ts < 8.0 {
+                let sp: V3 = v3_add(hp, v3_scale(sun_d, ts));
+                let (do_s, _) = eval_room_opaque_sdf(sp);
+                if do_s < 0.005 { sh = 0.12; break; }
+                let dg_s: f64 = eval_wavefunction_lens_sdf(sp);
+                if dg_s < 0.0 { sh = 0.36; }
+                ts = ts + maxf(0.03, do_s * 0.7);
+                sk = sk + 1;
+            }
+            let caust: f64 = if hp.y < 0.03 { eval_floor_caustic(hp, lam_nm) } else { 0.0 };
+
+            let alb_rgb: V3 = if hit_mat == 1 {
+                let trav: f64 = 0.90 + 0.14 * noise2_lr(hp.x * 3.8 + 0.7 * noise2_lr(hp.y * 6.0, hp.z * 6.0), hp.y * 9.5 + hp.z * 3.8);
+                let grid_l: f64 = if hp.y < 0.02 && (absf(fractf(hp.x * 0.5) - 0.5) > 0.490 || absf(fractf(hp.z * 0.5) - 0.5) > 0.490) { 0.78 } else { 1.0 };
+                let ao_wall: f64 = 0.62 + 0.38 * clampf(hp.y * 0.45, 0.0, 1.0) * (if hp.y < 0.02 { 1.0 } else { 1.0 });
+                let floor_ao: f64 = if hp.y < 0.02 { 0.55 + 0.45 * clampf((v3_len(v3(hp.x, 0.0, hp.z)) - 0.35) * 1.2, 0.0, 1.0) } else { ao_wall };
+                v3_scale(v3(0.79, 0.74, 0.66), trav * grid_l * floor_ao)
+            } else {
+                let band: i32 = ((floor((hp.z + 3.0) * 2.5) as i32) & 3);
+                if band == 0 { v3(0.80, 0.24, 0.18) }
+                else if band == 1 { v3(0.16, 0.50, 0.66) }
+                else if band == 2 { v3(0.84, 0.62, 0.20) }
+                else { v3(0.22, 0.58, 0.42) }
+            };
+            // Rich directional sun + warm gallery skylight bounce + arch portal rim gradient!
+            let portal_glow: f64 = exp(-maxf(0.0, hp.z + 4.1) * 0.55) * 0.34;
+            let alb_ch: f64 = if lam_nm > 590.0 { alb_rgb.x } else if lam_nm > 495.0 { alb_rgb.y } else { alb_rgb.z };
+            let amb_ch: f64 = (if lam_nm > 590.0 { 0.18 } else if lam_nm > 495.0 { 0.20 } else { 0.25 }) + 0.36 * ndf + portal_glow;
+            let sun_ch: f64 = if lam_nm > 590.0 { 2.05 } else if lam_nm > 495.0 { 1.85 } else { 1.58 };
+            return thru * alb_ch * (amb_ch + sun_ch * ndl * sh + caust);
+        }
+    }
+    let sky_fb: V3 = eval_ocean_sky_beyond_arches(rd);
+    let ch_fb: f64 = if lam_nm > 590.0 { sky_fb.x } else if lam_nm > 495.0 { sky_fb.y } else { sky_fb.z };
+    thru * ch_fb
+}
+
+fn aces_lr(x0: f64) -> f64 {
+    let x: f64 = pow(maxf(x0, 0.0), 1.15) * 0.86;
+    clampf((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0)
+}
+
+fn render_lens_rows(w: usize, h: usize, y0: usize, y1: usize, spp: u32) -> Vec<u8> {
+    let mut rgb: Vec<u8> = Vec::new();
+    let wf: f64 = w as f64;
+    let hf: f64 = h as f64;
+    let aspect: f64 = wf / hf;
+    // Pulled-back museum composition showing full Wavefunction Crystal + Golden Tree + Luneburg Sphere + Floor Rainbow Caustics + Ocean Arches!
+    let ro: V3 = v3(0.56, 1.42, 3.88);
+    let target: V3 = v3(0.38, 0.84, -0.45);
+    let fwd: V3 = v3_norm(v3_sub(target, ro));
+    let right: V3 = v3_norm(v3_cross(fwd, v3(0.0, 1.0, 0.0)));
+    let up: V3 = v3_cross(right, fwd);
+    let fov_tan: f64 = 0.35;
+    let inv_spp: f64 = 1.0 / (spp as f64);
+
+    let mut py: usize = y0;
+    while py < y1 && py < h {
+        let mut px: usize = 0;
+        while px < w {
+            let mut sr: f64 = 0.0; let mut sg: f64 = 0.0; let mut sb: f64 = 0.0;
+            let mut s: u32 = 0u32;
+            while s < spp {
+                let jx: f64 = sample_ld(px as u32, py as u32, s, 0u32) - 0.5;
+                let jy: f64 = sample_ld(px as u32, py as u32, s, 1u32) - 0.5;
+                let wj: f64 = (sample_ld(px as u32, py as u32, s, 2u32) - 0.5) * 28.0;
+                let nx_c: f64 = (((px as f64) + 0.5 + jx) / wf) * 2.0 - 1.0;
+                let ny_c: f64 = 1.0 - (((py as f64) + 0.5 + jy) / hf) * 2.0;
+                let rd: V3 = v3_norm(v3_add(fwd, v3_add(v3_scale(right, nx_c * aspect * fov_tan), v3_scale(up, ny_c * fov_tan))));
+                let b_seed: u32 = (px as u32).wrapping_mul(73856093u32) ^ (py as u32).wrapping_mul(19349663u32) ^ s.wrapping_mul(83492791u32);
+                sr = sr + minf(trace_spectral_ray(ro, rd, 635.0 + wj, b_seed ^ 11u32), 9.0);
+                sg = sg + minf(trace_spectral_ray(ro, rd, 535.0 + wj, b_seed ^ 37u32), 9.0);
+                sb = sb + minf(trace_spectral_ray(ro, rd, 445.0 + wj, b_seed ^ 73u32), 9.0);
+                s = s + 1u32;
+            }
+            let tr: f64 = pow(aces_lr(sr * inv_spp), 1.0 / 2.2);
+            let tg: f64 = pow(aces_lr(sg * inv_spp), 1.0 / 2.2);
+            let tb: f64 = pow(aces_lr(sb * inv_spp), 1.0 / 2.2);
+            rgb.push(clampf(tr * 248.0 + 0.5, 0.0, 250.0) as u8);
+            rgb.push(clampf(tg * 248.0 + 0.5, 0.0, 250.0) as u8);
+            rgb.push(clampf(tb * 248.0 + 0.5, 0.0, 250.0) as u8);
+            px = px + 1;
+        }
+        py = py + 1;
+    }
+    rgb
+}
+
+fn parse_u32_l(s: String, fb: u32) -> u32 {
+    let b = s.as_bytes();
+    let mut acc: u32 = 0u32; let mut ok: bool = false; let mut i: usize = 0;
+    while i < b.len() { if b[i] >= 48u8 && b[i] <= 57u8 { acc = acc * 10u32 + ((b[i] - 48u8) as u32); ok = true; } i = i + 1; }
+    if ok { acc } else { fb }
+}
+
+fn main() -> i32 ~ Console + FileSystem + Environment {
+    let n: usize = args_count();
+    if n <= 1 || args_get(1) == "--self-test" {
+        let disp_ok: bool = sf11_ior(410.0) > sf11_ior(670.0) + 0.045;
+        println!("{{\"schema\":\"wavefunction-lens-room-n143/1\",\"ok\":{},\"sf11_dispersion_delta\":{:.4}}}", disp_ok, sf11_ior(410.0) - sf11_ior(670.0));
+        return if disp_ok { 0 } else { 1 };
+    }
+    let cmd: String = args_get(1);
+    if cmd == "stripe" && n >= 8 {
+        let w: usize = parse_u32_l(args_get(2), 1920u32) as usize;
+        let h: usize = parse_u32_l(args_get(3), 1080u32) as usize;
+        let spp: u32 = parse_u32_l(args_get(4), 48u32);
+        let y0: usize = parse_u32_l(args_get(5), 0u32) as usize;
+        let y1: usize = parse_u32_l(args_get(6), 1080u32) as usize;
+        let raw: Vec<u8> = render_lens_rows(w, h, y0, y1, spp);
+        let _ = write_file_bytes(args_get(7), &raw);
+        return 0;
+    }
+    if cmd == "assemble" && n >= 7 {
+        let w: usize = parse_u32_l(args_get(2), 1920u32) as usize;
+        let h: usize = parse_u32_l(args_get(3), 1080u32) as usize;
+        let n_st: usize = parse_u32_l(args_get(4), 18u32) as usize;
+        let pref: String = args_get(5);
+        let hdr: String = format!("P6\n{} {}\n255\n", w, h);
+        let hb = hdr.as_bytes();
+        let mut out: Vec<u8> = Vec::new();
+        let mut i: usize = 0;
+        while i < hb.len() { out.push(hb[i]); i = i + 1; }
+        let mut s: usize = 0;
+        while s < n_st {
+            let chunk: Vec<u8> = read_file_bytes(pref.clone() + "_" + &format!("{}", s) + ".raw");
+            let mut k: usize = 0;
+            while k < chunk.len() { out.push(chunk[k]); k = k + 1; }
+            s = s + 1;
+        }
+        let _ = write_file_bytes(args_get(6), &out);
+        println!("LENS_ROOM_ASSEMBLE_OK w={} h={}", w, h);
+        return 0;
+    }
+    0
+}

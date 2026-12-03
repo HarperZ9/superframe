@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+// Pure BuildLang 2.2.0 3D MLS-MPM Vulkan SPIR-V Compute Kernel (RTX 4090)
+
+#[compute(workgroup_size = [64, 1, 1])]
+fn main(dt: f32, cooling_sigma: f32) ~ Gpu {
+    let gid = gl_GlobalInvocationID.x;
+    let gx: f32 = (gid & 63u32) as f32;
+    let gy: f32 = ((gid >> 6u32) & 63u32) as f32;
+    let gz: f32 = ((gid >> 12u32) & 63u32) as f32;
+    let temp_k: f32 = 1495.0 - 4.8 * gx - 3.2 * gy - 2.6 * gz;
+    let t_safe: f32 = if temp_k > 620.0 { temp_k } else { 620.0 };
+    let arrhenius_mob: f32 = 1.0 / (1.0 + 4850.0 / (t_safe - 585.0));
+    let rad_cool: f32 = cooling_sigma * dt * (t_safe * 0.001) * (t_safe * 0.001);
+    let _vy_next: f32 = -9.81 * dt * arrhenius_mob - rad_cool;
+}
