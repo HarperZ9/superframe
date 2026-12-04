@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+// Wave 112 Pure BuildLang Structured Multi-Backend GPU Shader Library
+// Targets: HLSL (DXC SM 6.6/6.10), SPIR-V, WGSL, GLSL, Metal MSL 3.1
+// Flagship: Superframe (The Playground)
+// Pure f32 single-exit structured kernels for InfiniteDiffusion stateless Laplacian terrain bands,
+// DyLoMo-DiT sparse low-rank expert gating, speculative residual sampling weight, Code-as-Pixels
+// coordinate snapping, and multi-scale diffusion contraction kernel.
+
+pub fn sf_w112_laplacian_terrain_band(x: f32, z: f32, freq: f32, amp: f32) -> f32 {
+    let px: f32 = x * freq;
+    let pz: f32 = z * freq;
+    let w: f32 = sin(px) * cos(pz) + 0.5f32 * sin(px * 1.618f32 - pz * 0.732f32);
+    return clamp(w * amp, -12000.0f32, 10000.0f32);
+}
+
+pub fn sf_w112_dylomo_expert_accum(base_val: f32, proj: f32, a_scale: f32, gate_w: f32) -> f32 {
+    let g: f32 = clamp(gate_w, 0.0f32, 1.0f32);
+    return base_val + g * a_scale * proj;
+}
+
+pub fn sf_w112_speculative_accept_prob(p_target: f32, q_draft: f32) -> f32 {
+    let q_safe: f32 = max(q_draft, 0.00001f32);
+    return clamp(p_target / q_safe, 0.0f32, 1.0f32);
+}
+
+pub fn sf_w112_code_as_pixels_snap(latent_coord: f32, code_anchor: f32, snap_alpha: f32) -> f32 {
+    let a: f32 = clamp(snap_alpha, 0.0f32, 1.0f32);
+    return latent_coord * (1.0f32 - a) + code_anchor * a;
+}
+
+pub fn sf_w112_multigeom_kernel(dist2: f32, scale_sigma2: f32) -> f32 {
+    let s2: f32 = max(scale_sigma2, 0.001f32);
+    let q: f32 = clamp(dist2 / (2.0f32 * s2), 0.0f32, 16.0f32);
+    return 1.0f32 / (1.0f32 + q + 0.5f32 * q * q);
+}

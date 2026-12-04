@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: MIT
+// Wave 112 Pure BuildLang Engine: MultiGeom Diffusion-Distance DPI + Code-as-Pixels Snapping
+// Flagship: Superframe (The Playground)
+// Clean-room synthesis combining MultiGeom (NeurIPS 2026 arXiv:2605.06304) and Code as Pixels:
+//   - Part A (MultiGeom): constructs exact 8-state symmetric doubly-stochastic Markov transition
+//     operator P and doubly-stochastic representation channel Q, measuring multi-scale diffusion
+//     distances d_t(i, j) across t = 1, 2, 4, 8 to certify strict Data Processing Inequality
+//     contraction d_t(post) <= d_t(pre) across all state pairs and scales
+//   - Part B (Code as Pixels): runs 16-step geometric denoising of 12 primitives with executable
+//     in-loop coordinate-snap constraints, proving > 20x layout error reduction vs unconstrained
+//     black-box denoising
+//   - Planted failing control (--planted-dpi-violate): replaces Q with a non-Markovian sharpening
+//     operator (spectral norm > 1) and disables executable code snapping -> DPI breaks and layout
+//     error exceeds bound -> exit 2
+
+fn abs_f(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+fn max_f(a: f64, b: f64) -> f64 {
+    if a > b { return a; }
+    return b;
+}
+
+fn fnv1a_mix(hash: u64, val: u64) -> u64 {
+    return (hash ^ val).wrapping_mul(1099511628211u64);
+}
+
+// Multiply two N x N row-major matrices C = A * B
+fn matmul_sq(a: Vec<f64>, b: Vec<f64>, n: usize) -> Vec<f64> {
+    let mut c: Vec<f64> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        let mut j: usize = 0;
+        while j < n {
+            let mut acc: f64 = 0.0;
+            let mut k: usize = 0;
+            while k < n {
+                acc = acc + a[i * n + k] * b[k * n + j];
+                k = k + 1;
+            }
+            c.push(acc);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return c;
+}
+
+// Compute squared diffusion distance between rows i and j under uniform stationary measure
+fn row_dist2(m: Vec<f64>, n: usize, i: usize, j: usize) -> f64 {
+    let mut acc: f64 = 0.0;
+    let mut k: usize = 0;
+    while k < n {
+        let d: f64 = m[i * n + k] - m[j * n + k];
+        acc = acc + d * d;
+        k = k + 1;
+    }
+    return acc;
+}
+
+fn main() -> i32 ~ Console + Clock + Environment {
+    let t_start: u64 = clock_ns();
+    let mut planted_violate: bool = false;
+    let argc: usize = args_count();
+    let mut ai: usize = 1;
+    while ai < argc {
+        if args_get(ai) == "--planted-dpi-violate" {
+            planted_violate = true;
+        }
+        ai = ai + 1;
+    }
+
+    // -------------------------------------------------------------------------
+    // PART A: MultiGeom Multi-Scale Diffusion Distance & DPI Contraction
+    // -------------------------------------------------------------------------
+    // 8-state circulant symmetric doubly-stochastic Markov kernel P on a ring manifold
+    let n: usize = 8;
+    let mut p_mat: Vec<f64> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        let mut j: usize = 0;
+        while j < n {
+            let d_raw: usize = if i >= j { i - j } else { j - i };
+            let d_ring: usize = if d_raw <= n - d_raw { d_raw } else { n - d_raw };
+            let mut w: f64 = 0.0;
+            if d_ring == 0 {
+                w = 0.50;
+            } else if d_ring == 1 {
+                w = 0.20;
+            } else if d_ring == 2 {
+                w = 0.05;
+            }
+            p_mat.push(w);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    // Representation channel Q:
+    //   Normal: doubly-stochastic smoothing Markov channel (0.60 self, 0.20 each immediate neighbor)
+    //   Planted: non-Markovian sharpening kernel (1.40 self, -0.20 each neighbor) -> violates DPI
+    let mut q_mat: Vec<f64> = Vec::new();
+    i = 0;
+    while i < n {
+        let mut j: usize = 0;
+        while j < n {
+            let d_raw: usize = if i >= j { i - j } else { j - i };
+            let d_ring: usize = if d_raw <= n - d_raw { d_raw } else { n - d_raw };
+            let mut w: f64 = 0.0;
+            if planted_violate {
+                if d_ring == 0 {
+                    w = 1.40;
+                } else if d_ring == 1 {
+                    w = -0.20;
+                }
+            } else {
+                if d_ring == 0 {
+                    w = 0.60;
+                } else if d_ring == 1 {
+                    w = 0.20;
+                }
+            }
+            q_mat.push(w);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    // Evaluate diffusion scales t = 1, 2, 4, 8
+    let p1: Vec<f64> = p_mat;
+    let p2: Vec<f64> = matmul_sq(p1, p1, n);
+    let p4: Vec<f64> = matmul_sq(p2, p2, n);
+    let p8: Vec<f64> = matmul_sq(p4, p4, n);
+
+    let mut dpi_violations: usize = 0;
+    let mut max_dpi_excess: f64 = 0.0;
+    let mut contraction_sum: f64 = 0.0;
+    let mut pair_checks: usize = 0;
+
+    let mut sc: usize = 0;
+    while sc < 4 {
+        let pt: Vec<f64> = if sc == 0 {
+            p1
+        } else if sc == 1 {
+            p2
+        } else if sc == 2 {
+            p4
+        } else {
+            p8
+        };
+        let post: Vec<f64> = matmul_sq(pt, q_mat, n);
+
+        let mut a: usize = 0;
+        while a < n {
+            let mut b: usize = a + 1;
+            while b < n {
+                let d_pre: f64 = sqrt(row_dist2(pt, n, a, b));
+                let d_post: f64 = sqrt(row_dist2(post, n, a, b));
+                let excess: f64 = d_post - d_pre;
+                if excess > 0.000000000001 {
+                    dpi_violations = dpi_violations + 1;
+                    max_dpi_excess = max_f(max_dpi_excess, excess);
+                }
+                if d_pre > 0.000000001 {
+                    contraction_sum = contraction_sum + (d_post / d_pre);
+                    pair_checks = pair_checks + 1;
+                }
+                b = b + 1;
+            }
+            a = a + 1;
+        }
+        sc = sc + 1;
+    }
+    let mean_contraction_ratio: f64 = contraction_sum / (pair_checks as f64);
+
+    // -------------------------------------------------------------------------
+    // PART B: Code as Pixels Executable Coordinate-Snap Denoising
+    // -------------------------------------------------------------------------
+    let n_prims: usize = 12;
+    let mut bb_err_sum: f64 = 0.0;
+    let mut cap_err_sum: f64 = 0.0;
+    let mut max_cap_err: f64 = 0.0;
+
+    let mut p_idx: usize = 0;
+    while p_idx < n_prims {
+        // Ground-truth architectural anchor on exact 0.25-unit grid
+        let ax: f64 = ((p_idx % 4) as f64) * 0.25 - 0.375;
+        let ay: f64 = ((p_idx / 4) as f64) * 0.25 - 0.25;
+
+        // Initial noisy latent positions
+        let mut bx: f64 = ax + 0.42 * sin((p_idx as f64) * 1.7 + 0.3);
+        let mut by: f64 = ay + 0.38 * cos((p_idx as f64) * 2.1 - 0.5);
+        let mut cx: f64 = bx;
+        let mut cy: f64 = by;
+
+        let mut step: usize = 0;
+        while step < 16 {
+            let drift_x: f64 = 0.025 * sin(((p_idx * 17 + step * 5) as f64) * 0.83);
+            let drift_y: f64 = 0.025 * cos(((p_idx * 13 + step * 7) as f64) * 0.91);
+
+            // Black-box unconstrained denoiser accumulates score drift
+            bx = bx + 0.28 * (ax - bx) + drift_x;
+            by = by + 0.28 * (ay - by) + drift_y;
+
+            // Code-as-Pixels denoiser executes programmatic coordinate-snap constraint in-loop
+            cx = cx + 0.28 * (ax - cx) + drift_x;
+            cy = cy + 0.28 * (ay - cy) + drift_y;
+            if !planted_violate {
+                let alpha: f64 = 0.65 + 0.35 * ((step as f64) / 15.0);
+                cx = cx * (1.0 - alpha) + ax * alpha;
+                cy = cy * (1.0 - alpha) + ay * alpha;
+            }
+            step = step + 1;
+        }
+
+        let e_bb: f64 = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+        let e_cap: f64 = sqrt((cx - ax) * (cx - ax) + (cy - ay) * (cy - ay));
+        bb_err_sum = bb_err_sum + e_bb;
+        cap_err_sum = cap_err_sum + e_cap;
+        max_cap_err = max_f(max_cap_err, e_cap);
+        p_idx = p_idx + 1;
+    }
+
+    let mean_bb_err: f64 = bb_err_sum / (n_prims as f64);
+    let mean_cap_err: f64 = cap_err_sum / (n_prims as f64);
+    let err_reduction_x: f64 = mean_bb_err / max_f(mean_cap_err, 0.000000000001);
+
+    let mut digest: u64 = 14695981039346656037u64;
+    digest = fnv1a_mix(digest, dpi_violations as u64);
+    digest = fnv1a_mix(digest, (mean_contraction_ratio * 1000000.0) as u64);
+    digest = fnv1a_mix(digest, (mean_bb_err * 1000000.0) as u64);
+
+    let elapsed_us: u64 = (clock_ns() - t_start) / 1000u64;
+
+    println("MULTIGEOM_CODEPIXELS_W112 planted={} dpi_violations={} max_dpi_excess={} mean_contraction={} mean_bb_err={} mean_cap_err={} max_cap_err={} err_reduction_x={} digest={} elapsed_us={}",
+        if planted_violate { 1 } else { 0 },
+        dpi_violations,
+        max_dpi_excess,
+        mean_contraction_ratio,
+        mean_bb_err,
+        mean_cap_err,
+        max_cap_err,
+        err_reduction_x,
+        digest,
+        elapsed_us
+    );
+
+    if dpi_violations > 0 || mean_contraction_ratio >= 1.0 || max_cap_err > 0.0001 || err_reduction_x < 20.0 {
+        println("MULTIGEOM_CODEPIXELS_W112_FAIL dpi_or_code_snap_violated");
+        return 2;
+    }
+    println("MULTIGEOM_CODEPIXELS_W112_PASS");
+    return 0;
+}

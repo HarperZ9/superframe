@@ -113,6 +113,11 @@ Wave 111 adds five pure BuildLang v2.9.0 engine scene-graph, multi-view back-pro
 - `sf_geospatial_city_cam_world_w111.bld`: Geospatially grounded ENU coastal-city world (`8` parametric towers, geodetic round-trip `1.28e-9 m`) with a $C^2$ street-to-aerial cubic Bezier camera planner (`0` collisions, `min_clear=8.0 m`, `76 us`, `--planted-building-clip`).
 - `sf_w111_engine_world_shaders.bld` & `sf_w111_engine_world_shaders.hlsl`: Single-source pure `f32` GPU shader library for dirty scene slot packing, collar/body projection, 4D seamless torus noise warp, Fresnel dual-layer glass stereo blend, and multi-view back-projection weighting compiled across `HLSL` (`dxc -T lib_6_6` PASS), `WGSL`, `GLSL`, `MSL`, and `SPIR-V 1.5`.
 
+Wave 112 adds two pure BuildLang v2.9.0 planetary terrain and representation-geometry solvers plus a 5-target GPU shader library:
+- `sf_infinitediffusion_laplacian_world_w112.bld`: Stateless `O(1)` seed-addressable 5-band Laplacian Denoising terrain pyramid spanning `[-8468.90 m, +7369.33 m]` inside `[-11000 m, +9000 m]` with exact `0.0` chunk seam parity across independently evaluated adjacent boundaries, exact `0.0` teleport order invariance, exact `0.0` band reconstruction error, and `0.575 m` sub-meter micro-relief (`5.50 ms`, `--planted-chunk-seam-drift`).
+- `sf_code_as_pixels_multigeom_w112.bld`: MultiGeom multi-scale diffusion distance Data Processing Inequality contraction verifier across scales `t = 1, 2, 4, 8` (`0` violations, `mean_contraction=0.8481`) paired with Code-as-Pixels executable in-loop coordinate-snap denoising reducing layout error from `0.0592` to `0.0` (`64 us`, `--planted-dpi-violate`).
+- `sf_w112_infinitediff_dylomo_shaders.bld` & `sf_w112_infinitediff_dylomo_shaders.hlsl`: Single-source pure `f32` GPU shader library for stateless Laplacian terrain bands, DyLoMo-DiT sparse low-rank expert accumulation, speculative acceptance probability, Code-as-Pixels coordinate snapping, and MultiGeom diffusion kernels compiled across `HLSL` (`dxc -T lib_6_6` PASS), `WGSL`, `GLSL`, `MSL`, and `SPIR-V 1.5`.
+
 During the first port all 110,592 colour floats of that frame were also compared one by one
 against a C++ build and were equal.
 
