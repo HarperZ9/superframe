@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+// Wave 111 Pure BuildLang Structured Multi-Backend GPU Shader Library
+// Targets: HLSL (DXC SM 6.6/6.10), SPIR-V, WGSL, GLSL, Metal MSL 3.1
+// Flagship: Superframe (The Playground)
+// Pure f32 single-exit structured kernels for dirty GPU SceneData slot packing,
+// vendor-agnostic cloth collar/body projection, 4D seamless torus noise warp,
+// dual-layer Fresnel glass stereo blend, and multi-view texture back-projection weighting.
+
+pub fn sf_w111_dirty_slot_blend(prev_val: f32, next_val: f32, dirty_mask: f32) -> f32 {
+    let m: f32 = clamp(dirty_mask, 0.0f32, 1.0f32);
+    return prev_val * (1.0f32 - m) + next_val * m;
+}
+
+pub fn sf_w111_cloth_collar_project(r_pos: f32, r_body: f32, margin: f32, stiffness: f32) -> f32 {
+    let target: f32 = r_body + clamp(margin, 0.002f32, 0.08f32);
+    let pen: f32 = max(target - r_pos, 0.0f32);
+    return r_pos + clamp(stiffness, 0.1f32, 1.0f32) * pen;
+}
+
+pub fn sf_w111_seamless_torus_warp(u: f32, v: f32, freq: f32, amp: f32) -> f32 {
+    let tau: f32 = 6.283185307f32;
+    let au: f32 = u * tau * freq;
+    let av: f32 = v * tau * freq;
+    let cx: f32 = cos(au);
+    let sx: f32 = sin(au);
+    let cy: f32 = cos(av);
+    let sy: f32 = sin(av);
+    let base: f32 = 0.5f32 + 0.25f32 * (cx * cy + sx * sy) + 0.15f32 * sin(amp * (cx - sy));
+    return clamp(base, 0.0f32, 1.0f32);
+}
+
+pub fn sf_w111_glass_dual_layer_blend(refl_luma: f32, trans_luma: f32, cos_theta: f32, f0: f32) -> f32 {
+    let ct: f32 = clamp(cos_theta, 0.0f32, 1.0f32);
+    let omc: f32 = 1.0f32 - ct;
+    let omc2: f32 = omc * omc;
+    let fresnel: f32 = clamp(f0 + (1.0f32 - f0) * omc2 * omc2 * omc, 0.0f32, 1.0f32);
+    return clamp(fresnel * refl_luma + (1.0f32 - fresnel) * trans_luma, 0.0f32, 4.0f32);
+}
+
+pub fn sf_w111_multiview_reproj_weight(ndotv: f32, vis_mask: f32, sharpness: f32) -> f32 {
+    let c: f32 = clamp(ndotv, 0.0f32, 1.0f32);
+    let c2: f32 = c * c;
+    let w: f32 = c2 * (c2 * clamp(sharpness, 0.25f32, 1.0f32) + (1.0f32 - clamp(sharpness, 0.25f32, 1.0f32)));
+    return clamp(w * clamp(vis_mask, 0.0f32, 1.0f32), 0.0f32, 1.0f32);
+}

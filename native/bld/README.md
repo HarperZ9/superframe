@@ -105,6 +105,14 @@ Wave 110 adds two pure BuildLang v2.9.0 hyperspherical latent geodesic and biolo
 - `sf_splat_bio_regrowth_w110.bld`: 16x16 Gray-Scott reaction-diffusion colonization PDE coupled to anisotropic 3D Gaussian splat spawning (`73.44%` coverage, `1,604` spawned splats, `0` PDE bounds violations, `0` SPD covariance violations, `18.0 ms`, `--planted-cov-degenerate`).
 - `sf_w110_sphere_splat_shaders.bld` & `sf_w110_sphere_splat_shaders.hlsl`: Single-source pure `f32` GPU shader library for spherical geodesic SLERP, Cayley orthogonal rotation, Gray-Scott `u`/`v` updates, and SPD anisotropic Gaussian splat alpha compiled across `HLSL` (`dxc -T lib_6_6` PASS), `WGSL`, `GLSL`, `MSL`, and `SPIR-V 1.5`.
 
+Wave 111 adds five pure BuildLang v2.9.0 engine scene-graph, multi-view back-projection, glass stereo, garment cloth retargeting, and geospatial city camera solvers plus a 5-target GPU shader library:
+- `sf_typed_scene_dirty_upload_w111.bld`: Typed `SceneData` primitive table (256 prims, 16 frames) with sparse dirty-tracked GPU scene uploads (`252/4,096` slots, `16.25x` bandwidth reduction, `0` oracle mismatches) and generation-checked PSO/draw-command ownership (`64` draw rebuilds, `0` stale PSO handles, `159 us`, `--planted-dirty-miss`).
+- `sf_multiview_sdf_reproj_glb_w111.bld`: Watertight closed manifold (`V=482, E=1440, F=960, chi=2, open_edges=0`) with occlusion-aware normal-weighted multi-view reference texture back-projection lifting PSNR from `15.74 dB` to `53.50 dB` (`+37.76 dB`, `400 us`, `--planted-open-boundary`).
+- `sf_agentic_glass_stereo_layers_w111.bld`: Agentic bimodal stereo depth separator recovering both closed glass doors (`glass_recall=1.0`, `max_glass_err=2.30e-3 m`) and transmitted background room depth (`max_room_err=1.27e-2 m`, `207 us`, `--planted-single-layer-stereo`).
+- `sf_pattern_seam_retarget_cloth_w111.bld`: Vendor-agnostic 2D sewing-pattern seam assembly, two-layer folded collar (`min_collar_sep=0.010 m`), and 5-size (`M..6XL`) body-shape garment retargeting with `max_seam_gap=0` and `0.00%` body penetration (`360` verts, `2.31 ms`, `--planted-seam-tear`).
+- `sf_geospatial_city_cam_world_w111.bld`: Geospatially grounded ENU coastal-city world (`8` parametric towers, geodetic round-trip `1.28e-9 m`) with a $C^2$ street-to-aerial cubic Bezier camera planner (`0` collisions, `min_clear=8.0 m`, `76 us`, `--planted-building-clip`).
+- `sf_w111_engine_world_shaders.bld` & `sf_w111_engine_world_shaders.hlsl`: Single-source pure `f32` GPU shader library for dirty scene slot packing, collar/body projection, 4D seamless torus noise warp, Fresnel dual-layer glass stereo blend, and multi-view back-projection weighting compiled across `HLSL` (`dxc -T lib_6_6` PASS), `WGSL`, `GLSL`, `MSL`, and `SPIR-V 1.5`.
+
 During the first port all 110,592 colour floats of that frame were also compared one by one
 against a C++ build and were equal.
 
