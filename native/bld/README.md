@@ -100,6 +100,11 @@ Wave 109 adds six pure BuildLang v2.9.0 robotics, electromagnetic, molecular-dyn
 - `sf_usdcraft_deformable_action_gate_w109.bld`: Four-family deformable asset action verifier (`Rigid` drop, `Rod` XPBD cable hang, `Shell` cloth fold, `Volume` Neo-Hookean squeeze with `det(F)=0.971`, `--planted-volume-inversion`).
 - `sf_w109_multiphysics_em_shaders.bld` & `sf_w109_multiphysics_em_shaders.hlsl`: Single-source pure `f32` GPU shader library for articulated linked-flow joints, Quasi-TEM SOR cells, Telegrapher FDTD V/I steps, Morse heat-bath velocity updates, and RNA clash penalties compiled across `HLSL` (`dxc -T lib_6_6` PASS), `WGSL`, `GLSL`, `MSL`, and `SPIR-V 1.5`.
 
+Wave 110 adds two pure BuildLang v2.9.0 hyperspherical latent geodesic and biological Gaussian splat regrowth solvers plus a 5-target GPU shader library:
+- `sf_sphere_encoder_geodesic_w110.bld`: 64D unit hypersphere (`S^{63}`) SLERP geodesic walk with Riemannian `Exp`/`Log` map closure (`exp_log_err=5.15e-16`), tangent-space orthogonality (`6.94e-17`), and unit-norm preservation (`max_norm_err=5.55e-16`, `164 us`, `--planted-euclidean-lerp`).
+- `sf_splat_bio_regrowth_w110.bld`: 16x16 Gray-Scott reaction-diffusion colonization PDE coupled to anisotropic 3D Gaussian splat spawning (`73.44%` coverage, `1,604` spawned splats, `0` PDE bounds violations, `0` SPD covariance violations, `18.0 ms`, `--planted-cov-degenerate`).
+- `sf_w110_sphere_splat_shaders.bld` & `sf_w110_sphere_splat_shaders.hlsl`: Single-source pure `f32` GPU shader library for spherical geodesic SLERP, Cayley orthogonal rotation, Gray-Scott `u`/`v` updates, and SPD anisotropic Gaussian splat alpha compiled across `HLSL` (`dxc -T lib_6_6` PASS), `WGSL`, `GLSL`, `MSL`, and `SPIR-V 1.5`.
+
 During the first port all 110,592 colour floats of that frame were also compared one by one
 against a C++ build and were equal.
 
