@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: MIT
+// Wave 109 Pure BuildLang Solver: 2D Quasi-TEM PCB Impedance + 1D Telegrapher FDTD TDR Simulator
+// Flagship: Superframe (The Playground)
+// Clean-room synthesis surpassing kicad_monkey (Python + Rust + WGSL split):
+//   - Single-language pure BuildLang analytic fab projection + electromagnetic field solver
+//   - Stage 1: 2D Quasi-TEM inhomogeneous dielectric Laplace SOR solver (32x24 cross-section)
+//     computing free-space capacitance C0, loaded capacitance C, eps_eff = C/C0, phase velocity v_p,
+//     and characteristic impedance Z0 = 1/(c*sqrt(C*C0)), cross-checked against Hammerstad-Jensen
+//   - Stage 2: 1D Telegrapher Yee FDTD TDR simulator (128 cells) driving a Gaussian step pulse
+//     across a Z1=50 Ohm -> Z2=100 Ohm discontinuity and verifying reflected wave matches exact
+//     analytic reflection coefficient Gamma = (Z2 - Z1) / (Z2 + Z1) = +1/3
+//   - Planted failing control (--planted-cfl-violate) sets Courant number S=1.35 > 1.0 -> FDTD
+//     numerical instability & TDR corruption caught deterministically (exit 2)
+
+fn abs_f(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+fn max_f(a: f64, b: f64) -> f64 {
+    if a > b { return a; }
+    return b;
+}
+
+fn fnv1a_mix(hash: u64, val: u64) -> u64 {
+    return (hash ^ val).wrapping_mul(1099511628211u64);
+}
+
+// Solve 2D Quasi-TEM div(eps_r * grad(V)) = 0 via SOR and return unit-length capacitance (F/m)
+fn solve_quasi_tem_capacitance(eps_substrate: f64) -> f64 {
+    let nx: usize = 33;
+    let ny: usize = 25;
+    let eps0: f64 = 8.854187817e-12;
+    let h_cells: usize = 6;      // dielectric height in grid cells
+    let trace_y: usize = h_cells;
+    let trace_x0: usize = 11;    // microstrip width = 11 cells -> w/h = 11/6 = 1.833 (~50 Ohm on FR-4)
+    let trace_x1: usize = 21;
+
+    let mut v: Vec<f64> = Vec::new();
+    let mut eps: Vec<f64> = Vec::new();
+    let mut y: usize = 0;
+    while y < ny {
+        let mut x: usize = 0;
+        while x < nx {
+            let is_trace: bool = y == trace_y && x >= trace_x0 && x <= trace_x1;
+            v.push(if is_trace { 1.0 } else { 0.0 });
+            // Cell-centered relative permittivity: substrate below trace_y, air above
+            let er: f64 = if y < trace_y { eps_substrate } else { 1.0 };
+            eps.push(er);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+
+    let omega: f64 = 1.62;
+    let mut iter: usize = 0;
+    while iter < 320 {
+        let mut yy: usize = 1;
+        while yy + 1 < ny {
+            let mut xx: usize = 1;
+            while xx + 1 < nx {
+                let is_trace: bool = yy == trace_y && xx >= trace_x0 && xx <= trace_x1;
+                if !is_trace {
+                    let e_up: f64 = 0.5 * (eps[yy * nx + xx] + eps[(yy + 1) * nx + xx]);
+                    let e_dn: f64 = 0.5 * (eps[yy * nx + xx] + eps[(yy - 1) * nx + xx]);
+                    let e_rt: f64 = 0.5 * (eps[yy * nx + xx] + eps[yy * nx + (xx + 1)]);
+                    let e_lt: f64 = 0.5 * (eps[yy * nx + xx] + eps[yy * nx + (xx - 1)]);
+                    let w_sum: f64 = e_up + e_dn + e_rt + e_lt;
+                    let v_new: f64 = (
+                        e_up * v[(yy + 1) * nx + xx]
+                        + e_dn * v[(yy - 1) * nx + xx]
+                        + e_rt * v[yy * nx + (xx + 1)]
+                        + e_lt * v[yy * nx + (xx - 1)]
+                    ) / w_sum;
+                    v[yy * nx + xx] = v[yy * nx + xx] + omega * (v_new - v[yy * nx + xx]);
+                }
+                xx = xx + 1;
+            }
+            yy = yy + 1;
+        }
+        iter = iter + 1;
+    }
+
+    // Electrostatic energy integral W = 0.5 * eps0 * sum(eps_r * |grad V|^2), C = 2*W / V0^2 (V0=1V)
+    let mut energy_sum: f64 = 0.0;
+    let mut ey: usize = 0;
+    while ey + 1 < ny {
+        let mut ex: usize = 0;
+        while ex + 1 < nx {
+            let dvx: f64 = v[ey * nx + (ex + 1)] - v[ey * nx + ex];
+            let dvy: f64 = v[(ey + 1) * nx + ex] - v[ey * nx + ex];
+            let er_cell: f64 = eps[ey * nx + ex];
+            energy_sum = energy_sum + er_cell * (dvx * dvx + dvy * dvy);
+            ex = ex + 1;
+        }
+        ey = ey + 1;
+    }
+    return eps0 * energy_sum;
+}
+
+fn main() -> i32 ~ Console + Clock + Environment {
+    let t_start: u64 = clock_ns();
+    let mut planted_cfl: bool = false;
+    let argc: usize = args_count();
+    let mut ai: usize = 1;
+    while ai < argc {
+        let a: String = args_get(ai);
+        if a == "--planted-cfl-violate" {
+            planted_cfl = true;
+        }
+        ai = ai + 1;
+    }
+
+    let c0: f64 = 299792458.0;
+    let eps_fr4: f64 = 4.4;
+
+    // 1. 2D Quasi-TEM Impedance Extraction (air pass C_air + FR-4 substrate pass C_fr4)
+    let cap_air: f64 = solve_quasi_tem_capacitance(1.0);
+    let cap_fr4: f64 = solve_quasi_tem_capacitance(eps_fr4);
+    let eps_eff: f64 = cap_fr4 / max_f(cap_air, 1.0e-30);
+    let vp: f64 = c0 / sqrt(eps_eff);
+    let z0_field: f64 = 1.0 / (c0 * sqrt(cap_fr4 * cap_air));
+
+    // Analytical Hammerstad-Jensen cross-check for w/h = 11/6 = 1.8333, eps_r = 4.4
+    let wh: f64 = 11.0 / 6.0;
+    let eps_eff_analytic: f64 = 0.5 * (eps_fr4 + 1.0) + 0.5 * (eps_fr4 - 1.0) / sqrt(1.0 + 12.0 / wh);
+    let z0_analytic: f64 = (120.0 * 3.141592653589793) / (sqrt(eps_eff_analytic) * (wh + 1.393 + 0.667 * ln(wh + 1.444)));
+    let z0_rel_diff: f64 = abs_f(z0_field - z0_analytic) / z0_analytic;
+
+    // 2. 1D Telegrapher FDTD TDR Simulation (128 cells: Z1=50 Ohm for i<64, Z2=100 Ohm for i>=64)
+    let n_cells: usize = 128;
+    let split_idx: usize = 64;
+    let dz: f64 = 0.001; // 1 mm per cell
+    let z1: f64 = 50.0;
+    let z2: f64 = 100.0;
+    let courant: f64 = if planted_cfl { 1.35 } else { 0.90 };
+    let dt: f64 = courant * dz / vp;
+
+    let mut l_line: Vec<f64> = Vec::new();
+    let mut c_line: Vec<f64> = Vec::new();
+    let mut v_line: Vec<f64> = Vec::new();
+    let mut i_line: Vec<f64> = Vec::new();
+
+    let mut ci: usize = 0;
+    while ci < n_cells {
+        let z_loc: f64 = if ci < split_idx { z1 } else { z2 };
+        l_line.push(z_loc / vp);
+        c_line.push(1.0 / (z_loc * vp));
+        v_line.push(0.0);
+        i_line.push(0.0);
+        ci = ci + 1;
+    }
+
+    // Drive matched source (R_s = Z1) with smooth step and probe TDR voltage at cell 12
+    let probe_idx: usize = 12;
+    let n_steps: usize = 210;
+    let mut max_v: f64 = 0.0;
+    let mut v_incident_plateau: f64 = 0.0;
+    let mut v_reflected_plateau: f64 = 0.0;
+
+    let mut t: usize = 0;
+    while t < n_steps {
+        let tf: f64 = t as f64;
+        // Smooth tanh-like ramp rising from 0 to 1.0V (V_source = 2.0V behind matched 50 Ohm R_s)
+        let ramp: f64 = 1.0 / (1.0 + exp(0.0 - (tf - 14.0) * 0.45));
+        let v_src: f64 = 2.0 * ramp;
+
+        // Update interior currents I[k + 1/2] from spatial dV/dz
+        let mut k: usize = 0;
+        while k + 1 < n_cells {
+            let dv: f64 = v_line[k + 1] - v_line[k];
+            i_line[k] = i_line[k] - (dt / (l_line[k] * dz)) * dv;
+            k = k + 1;
+        }
+        // Matched load termination at right boundary
+        i_line[n_cells - 1] = v_line[n_cells - 1] / z2;
+
+        // Update voltages V[k] from spatial dI/dz; cell 0 has matched source current (V_src - V[0])/Z1
+        let i_src: f64 = (v_src - v_line[0]) / z1;
+        v_line[0] = v_line[0] + (dt / (c_line[0] * dz)) * (i_src - i_line[0]);
+        let mut k2: usize = 1;
+        while k2 < n_cells {
+            let di: f64 = i_line[k2] - i_line[k2 - 1];
+            v_line[k2] = v_line[k2] - (dt / (c_line[k2] * dz)) * di;
+            let av: f64 = abs_f(v_line[k2]);
+            if av > max_v { max_v = av; }
+            k2 = k2 + 1;
+        }
+
+        // Sample incident plateau (t=70: wave passed probe, reflection not yet returned from cell 64)
+        if t == 70 {
+            v_incident_plateau = v_line[probe_idx];
+        }
+        // Sample reflected plateau (t=180: reflection from cell 64 arrived at probe, before second bounce)
+        if t == 180 {
+            v_reflected_plateau = v_line[probe_idx];
+        }
+        t = t + 1;
+    }
+
+    let gamma_measured: f64 = (v_reflected_plateau - v_incident_plateau) / max_f(v_incident_plateau, 1.0e-9);
+    let gamma_exact: f64 = (z2 - z1) / (z2 + z1); // +0.333333...
+    let gamma_err: f64 = abs_f(gamma_measured - gamma_exact);
+
+    let mut hash: u64 = 14695981039346656037u64;
+    hash = fnv1a_mix(hash, ((z0_field * 10000.0) as i64) as u64);
+    hash = fnv1a_mix(hash, ((gamma_measured * 1000000.0) as i64) as u64);
+    let elapsed_us: u64 = (clock_ns() - t_start) / 1000u64;
+
+    if max_v > 3.0 || gamma_err > 0.02 || z0_rel_diff > 0.15 || eps_eff < 2.2 || eps_eff > 4.4 {
+        println(
+            "SF_W109_QUASI_TEM_TDR_BLOCKED z0_field={} z0_analytic={} eps_eff={} max_V={} gamma={} gamma_err={} elapsed_us={}",
+            z0_field, z0_analytic, eps_eff, max_v, gamma_measured, gamma_err, elapsed_us
+        );
+        return 2;
+    }
+
+    println(
+        "SF_W109_QUASI_TEM_TDR_PASS z0_field={} z0_analytic={} rel_diff={} eps_eff={} vp_Mm_s={} gamma={} gamma_exact={} gamma_err={} max_V={} hash={} elapsed_us={}",
+        z0_field, z0_analytic, z0_rel_diff, eps_eff, vp / 1.0e6, gamma_measured, gamma_exact, gamma_err, max_v, hash, elapsed_us
+    );
+    return 0;
+}

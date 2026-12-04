@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Wave 109 Pure BuildLang Structured Multi-Backend GPU Shader Library
+// Targets: HLSL (DXC SM 6.6/6.10), SPIR-V, WGSL, GLSL, Metal MSL 3.1
+// Flagship: Superframe (The Playground)
+// Single-source f32 structured kernels surpassing Skild Steel Metal-only PRs and kicad_monkey WGSL-only shaders.
+
+pub fn sf_w109_linked_flow_joint_step(
+    q: f32,
+    qd: f32,
+    q_target: f32,
+    i_eff: f32,
+    tau_ext: f32,
+    dt: f32
+) -> f32 {
+    let safe_i: f32 = max(i_eff, 0.01f32);
+    let tau_pd: f32 = clamp(58.0f32 * (q_target - q) - 14.5f32 * qd + tau_ext, -85.0f32, 85.0f32);
+    let damp: f32 = 1.0f32 / (1.0f32 + dt * (2.2f32 / safe_i));
+    return (qd + dt * (tau_pd / safe_i)) * damp;
+}
+
+pub fn sf_w109_quasi_tem_sor_cell(
+    v_cur: f32,
+    v_up: f32,
+    v_dn: f32,
+    v_rt: f32,
+    v_lt: f32,
+    e_up: f32,
+    e_dn: f32,
+    e_rt: f32,
+    e_lt: f32,
+    omega: f32
+) -> f32 {
+    let w_sum: f32 = max(e_up + e_dn + e_rt + e_lt, 0.001f32);
+    let v_new: f32 = (e_up * v_up + e_dn * v_dn + e_rt * v_rt + e_lt * v_lt) / w_sum;
+    return v_cur + clamp(omega, 1.0f32, 1.92f32) * (v_new - v_cur);
+}
+
+pub fn sf_w109_telegrapher_fdtd_v(v_cur: f32, i_cur: f32, i_prev: f32, dt_over_c_dz: f32) -> f32 {
+    return clamp(v_cur - dt_over_c_dz * (i_cur - i_prev), -16.0f32, 16.0f32);
+}
+
+pub fn sf_w109_telegrapher_fdtd_i(i_cur: f32, v_next: f32, v_cur: f32, dt_over_l_dz: f32) -> f32 {
+    return clamp(i_cur - dt_over_l_dz * (v_next - v_cur), -4.0f32, 4.0f32);
+}
+
+pub fn sf_w109_morse_bath_vel(vel: f32, force: f32, inv_m: f32, dt: f32, bath_damp: f32) -> f32 {
+    let d: f32 = clamp(bath_damp, 0.90f32, 1.0f32);
+    return (vel + 0.5f32 * dt * force * inv_m) * d;
+}
+
+pub fn sf_w109_rna_clash_penalty(dist: f32, min_radius: f32, k_clash: f32) -> f32 {
+    let overlap: f32 = max(min_radius - dist, 0.0f32);
+    return k_clash * overlap * overlap;
+}

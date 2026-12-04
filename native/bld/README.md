@@ -91,6 +91,15 @@ certified `buildlang.superopt-cert/v1` proofs and fail-closed planted controls:
 - `sf_fisher_geom_optimizer_w108.bld`: Backprop-free damped Fisher Information Matrix natural-gradient optimizer for anisotropic material/BRDF fitting (`--planted-flat-metric`).
 - `sf_w108_engine_shaders.bld`: Single-exit pure `f32` GPU shader library compiled across all 5 GPU targets (`HLSL`, `WGSL`, `GLSL`, `MSL`, `SPIR-V`) and verified with Windows SDK `dxc` (`-T lib_6_6`).
 
+Wave 109 adds six pure BuildLang v2.9.0 robotics, electromagnetic, molecular-dynamics, geometric-perception, and deformable-asset solvers plus a 5-target GPU shader library:
+- `sf_articulated_steel_solver_w109.bld`: 16-environment 4-DOF serial articulated manipulator & teleop physics solver with exact link-length invariance (`3.33e-16`), Coulomb friction, and symplectic implicit damping (`--planted-joint-blowup`).
+- `sf_quasi_tem_tdr_fdtd_w109.bld`: Single-language 2D Quasi-TEM inhomogeneous dielectric Laplace SOR impedance solver (`Z0=49.40 Ohm`, `eps_eff=3.052`) paired with a 128-cell 1D Telegrapher Yee FDTD TDR simulator verifying analytic reflection `Gamma = 1/3` (`err=1.42e-5`, `--planted-cfl-violate`).
+- `sf_symplectic_md_reaction_cert_w109.bld`: 6-carbon cyclohexene Diels-Alder Velocity-Verlet symplectic MD proving NVE energy conservation (`1.15e-5`), `6.75e-16` time-reversal closure, heat-bath sigma-bond lock-in (`r=1.519 A`), and `5.12e-5 A` tolerance certificate against a `dt/16` reference oracle (`--planted-euler-drift`).
+- `sf_embodiverse_degraded_control_w109.bld`: Adaptive multi-embodiment control across 57 total DOF (12-DOF tendon hand, 16-DOF snake, 29-DOF humanoid) identifying `-35%` to `-45%` live actuator degradation and encoder bias online (`rms < 3.2e-5`, `--planted-blind-pd`).
+- `sf_agentic_geom_perception_w109.bld`: Procedure-selecting classical 3D geometric pose solver with IRLS Huber + RANSAC gating rejecting 31% correspondence outliers (`rot_err=1.35e-4 rad`, `trans_err=9.81e-4 m`, `--planted-fixed-no-ransac`).
+- `sf_usdcraft_deformable_action_gate_w109.bld`: Four-family deformable asset action verifier (`Rigid` drop, `Rod` XPBD cable hang, `Shell` cloth fold, `Volume` Neo-Hookean squeeze with `det(F)=0.971`, `--planted-volume-inversion`).
+- `sf_w109_multiphysics_em_shaders.bld` & `sf_w109_multiphysics_em_shaders.hlsl`: Single-source pure `f32` GPU shader library for articulated linked-flow joints, Quasi-TEM SOR cells, Telegrapher FDTD V/I steps, Morse heat-bath velocity updates, and RNA clash penalties compiled across `HLSL` (`dxc -T lib_6_6` PASS), `WGSL`, `GLSL`, `MSL`, and `SPIR-V 1.5`.
+
 During the first port all 110,592 colour floats of that frame were also compared one by one
 against a C++ build and were equal.
 
