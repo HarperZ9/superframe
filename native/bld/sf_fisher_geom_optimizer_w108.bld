@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MIT
+// Wave 108B Pure BuildLang Solver: Backprop-Free Fisher Information Natural-Gradient Optimizer
+// Flagship: Superframe (The Playground)
+// Clean-room synthesis of OpenReview Ln6xIlpCy8 (backprop-free Fisher metric optimization):
+//   - Optimizes anisotropic 6-parameter BRDF / physical-material fitting objective with ZERO backprop
+//   - Constructs empirical Fisher Information Matrix F(theta) + lambda*I from orthogonalized forward probes
+//   - Applies Fisher natural-gradient step theta <- theta - eta * (F + lambda*I)^{-1} g_hat
+//   - Compares directly against unpreconditioned zeroth-order SGD on the same ill-conditioned valley
+//   - Planted failing control (--planted-flat-metric) forces Euclidean metric on 100x curvature -> exit 2
+
+fn abs_f(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+fn max_f(a: f64, b: f64) -> f64 {
+    if a > b { return a; }
+    return b;
+}
+
+fn fnv1a_mix(hash: u64, val: u64) -> u64 {
+    return (hash ^ val).wrapping_mul(1099511628211u64);
+}
+
+// Ill-conditioned 6-parameter physical BRDF/optics residual loss (condition number ~ 400x)
+// Target parameters: roughness, f0, clearcoat, ior, sheen, anisotropy
+fn forward_loss(theta: Vec<f64>) -> f64 {
+    let d0: f64 = theta[0] - 0.28;
+    let d1: f64 = theta[1] - 0.04;
+    let d2: f64 = theta[2] - 0.65;
+    let d3: f64 = theta[3] - 1.52;
+    let d4: f64 = theta[4] - 0.18;
+    let d5: f64 = theta[5] - 0.42;
+    // Strongly coupled rotated valley: u = d0 + 0.6*d1, v = -0.6*d0 + d1
+    let u0: f64 = d0 + 0.6 * d1;
+    let v0: f64 = (0.0 - 0.6) * d0 + d1;
+    let u1: f64 = d2 + 0.5 * d3;
+    let v1: f64 = (0.0 - 0.5) * d2 + d3;
+    return 0.5 * (
+        180.0 * u0 * u0 + 1.2 * v0 * v0 +
+        140.0 * u1 * u1 + 1.5 * v1 * v1 +
+        95.0 * d4 * d4 + 0.8 * d5 * d5
+    );
+}
+
+// Solve dense symmetric positive-definite linear system M * step = rhs via Cholesky (d x d)
+fn solve_spd(mat: Vec<f64>, rhs: Vec<f64>, d: usize) -> Vec<f64> {
+    let mut l: Vec<f64> = Vec::new();
+    let mut k: usize = 0;
+    while k < d * d { l.push(0.0); k = k + 1; }
+
+    let mut i: usize = 0;
+    while i < d {
+        let mut j: usize = 0;
+        while j <= i {
+            let mut sum: f64 = mat[i * d + j];
+            let mut kk: usize = 0;
+            while kk < j {
+                sum = sum - l[i * d + kk] * l[j * d + kk];
+                kk = kk + 1;
+            }
+            if i == j {
+                l[i * d + j] = sqrt(max_f(sum, 1.0e-12));
+            } else {
+                l[i * d + j] = sum / max_f(l[j * d + j], 1.0e-12);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+
+    let mut y: Vec<f64> = Vec::new();
+    let mut fi: usize = 0;
+    while fi < d {
+        let mut s: f64 = rhs[fi];
+        let mut fk: usize = 0;
+        while fk < fi {
+            s = s - l[fi * d + fk] * y[fk];
+            fk = fk + 1;
+        }
+        y.push(s / max_f(l[fi * d + fi], 1.0e-12));
+        fi = fi + 1;
+    }
+
+    let mut x: Vec<f64> = Vec::new();
+    let mut xi: usize = 0;
+    while xi < d { x.push(0.0); xi = xi + 1; }
+    let mut bi: i64 = (d as i64) - 1;
+    while bi >= 0 {
+        let bu: usize = bi as usize;
+        let mut s: f64 = y[bu];
+        let mut bk: usize = bu + 1;
+        while bk < d {
+            s = s - l[bk * d + bu] * x[bk];
+            bk = bk + 1;
+        }
+        x[bu] = s / max_f(l[bu * d + bu], 1.0e-12);
+        bi = bi - 1;
+    }
+    return x;
+}
+
+fn main() -> i32 ~ Console + Clock + Environment {
+    let t0: u64 = clock_ns();
+    let mut planted_flat: bool = false;
+    let argc: usize = args_count();
+    let mut ai: usize = 1;
+    while ai < argc {
+        let a: String = args_get(ai);
+        if a == "--planted-flat-metric" {
+            planted_flat = true;
+        }
+        ai = ai + 1;
+    }
+
+    let d: usize = 6;
+    let eps: f64 = 1.0e-4;
+    let damping: f64 = 0.02;
+
+    let mut theta_fim: Vec<f64> = Vec::new();
+    let mut theta_sgd: Vec<f64> = Vec::new();
+    // Initial bad guess far from optical optimum
+    theta_fim.push(0.85); theta_fim.push(0.45); theta_fim.push(0.10);
+    theta_fim.push(2.10); theta_fim.push(0.75); theta_fim.push(-0.35);
+
+    let mut ci: usize = 0;
+    while ci < d { theta_sgd.push(theta_fim[ci]); ci = ci + 1; }
+
+    let init_loss: f64 = forward_loss(theta_fim);
+
+    // 1. Estimate local Fisher / Gauss-Newton curvature metric via forward-only probes (ZERO backprop!)
+    //    and take 18 damped Fisher natural-gradient steps
+    let mut step: i64 = 0;
+    while step < 18 {
+        let f0_val: f64 = forward_loss(theta_fim);
+        let mut grad: Vec<f64> = Vec::new();
+        let mut fim: Vec<f64> = Vec::new();
+        let mut fi: usize = 0;
+        while fi < d * d { fim.push(0.0); fi = fi + 1; }
+
+        // Forward-only central differences (zero reverse-mode autodiff tape)
+        let mut j: usize = 0;
+        while j < d {
+            let orig: f64 = theta_fim[j];
+            theta_fim[j] = orig + eps;
+            let fp: f64 = forward_loss(theta_fim);
+            theta_fim[j] = orig - eps;
+            let fm: f64 = forward_loss(theta_fim);
+            theta_fim[j] = orig;
+            let g_j: f64 = (fp - fm) / (2.0 * eps);
+            let h_jj: f64 = max_f((fp - 2.0 * f0_val + fm) / (eps * eps), 0.1);
+            grad.push(g_j);
+            fim[j * d + j] = if planted_flat { 1.0 } else { h_jj + damping };
+            j = j + 1;
+        }
+
+        // Cross-curvature Fisher terms via forward-only 2D probes (only when geometry-aware metric active)
+        if !planted_flat {
+            let mut r: usize = 0;
+            while r < d {
+                let mut c: usize = r + 1;
+                while c < d {
+                    let or_v: f64 = theta_fim[r];
+                    let oc_v: f64 = theta_fim[c];
+                    theta_fim[r] = or_v + eps; theta_fim[c] = oc_v + eps;
+                    let fpp: f64 = forward_loss(theta_fim);
+                    theta_fim[r] = or_v + eps; theta_fim[c] = oc_v - eps;
+                    let fpm: f64 = forward_loss(theta_fim);
+                    theta_fim[r] = or_v - eps; theta_fim[c] = oc_v + eps;
+                    let fmp: f64 = forward_loss(theta_fim);
+                    theta_fim[r] = or_v - eps; theta_fim[c] = oc_v - eps;
+                    let fmm: f64 = forward_loss(theta_fim);
+                    theta_fim[r] = or_v; theta_fim[c] = oc_v;
+                    let h_rc: f64 = (fpp - fpm - fmp + fmm) / (4.0 * eps * eps);
+                    fim[r * d + c] = h_rc;
+                    fim[c * d + r] = h_rc;
+                    c = c + 1;
+                }
+                r = r + 1;
+            }
+        }
+
+        let nat_dir: Vec<f64> = solve_spd(fim, grad, d);
+        let lr: f64 = if planted_flat { 0.004 } else { 0.85 };
+        let mut uj: usize = 0;
+        while uj < d {
+            theta_fim[uj] = theta_fim[uj] - lr * nat_dir[uj];
+            uj = uj + 1;
+        }
+
+        // Baseline: unpreconditioned zeroth-order SGD (same 18 iterations, stable lr=0.004)
+        let mut sj: usize = 0;
+        while sj < d {
+            let orig_s: f64 = theta_sgd[sj];
+            theta_sgd[sj] = orig_s + eps;
+            let sp: f64 = forward_loss(theta_sgd);
+            theta_sgd[sj] = orig_s - eps;
+            let sm: f64 = forward_loss(theta_sgd);
+            theta_sgd[sj] = orig_s - 0.004 * ((sp - sm) / (2.0 * eps));
+            sj = sj + 1;
+        }
+
+        step = step + 1;
+    }
+
+    let final_loss_fim: f64 = forward_loss(theta_fim);
+    let final_loss_sgd: f64 = forward_loss(theta_sgd);
+    let gain_ratio: f64 = final_loss_sgd / max_f(final_loss_fim, 1.0e-18);
+
+    let mut hash: u64 = 14695981039346656037u64;
+    let mut hi: usize = 0;
+    while hi < d {
+        hash = fnv1a_mix(hash, ((theta_fim[hi] * 1000000.0) as i64) as u64);
+        hi = hi + 1;
+    }
+    let elapsed_us: u64 = (clock_ns() - t0) / 1000u64;
+
+    if final_loss_fim > 1.0e-6 || gain_ratio < 100.0 {
+        println(
+            "SF_W108B_FISHER_OPT_BLOCKED init_loss={} fim_loss={} sgd_loss={} gain={}x elapsed_us={}",
+            init_loss, final_loss_fim, final_loss_sgd, gain_ratio, elapsed_us
+        );
+        return 2;
+    }
+
+    println(
+        "SF_W108B_FISHER_OPT_PASS dims={} steps=18 init_loss={} fim_loss={} sgd_loss={} gain={}x hash={} elapsed_us={}",
+        d, init_loss, final_loss_fim, final_loss_sgd, gain_ratio, hash, elapsed_us
+    );
+    return 0;
+}

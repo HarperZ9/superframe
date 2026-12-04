@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+// Wave 108 Pure BuildLang Structured Multi-Backend GPU Shader Kernels
+// Targets: HLSL (DXC SM 6.6/6.10), SPIR-V, WGSL, GLSL, Metal MSL
+// Flagship: Superframe (The Playground)
+// Pure f32 single-exit structured control flow compiles cleanly across all 5 GPU shader backends.
+
+pub fn sf_w108_ggx_multiscatter_f0(ndotv: f32, alpha: f32, f0: f32) -> f32 {
+    let a: f32 = clamp(alpha, 0.02f32, 1.0f32);
+    let nv: f32 = clamp(ndotv, 0.01f32, 1.0f32);
+    let ess: f32 = 1.0f32 - 0.38f32 * a * (1.0f32 - 0.62f32 * nv) - 0.14f32 * a * a * (1.0f32 - nv);
+    let ems: f32 = 1.0f32 - ess;
+    let f_avg: f32 = f0 + (1.0f32 - f0) * 0.047619f32;
+    let safe_d: f32 = max(1.0f32 - f_avg * ems, 0.001f32);
+    let ms_factor: f32 = (f_avg * f_avg * ess) / safe_d;
+    return clamp(ess * f_avg + ems * ms_factor, 0.0f32, 1.0f32);
+}
+
+pub fn sf_w108_restir_shift_weight(target_pdf: f32, unbiased_w: f32, jacobian: f32, mis_w: f32) -> f32 {
+    let j: f32 = clamp(jacobian, 0.125f32, 8.0f32);
+    return clamp(target_pdf * unbiased_w * j * mis_w, 0.0f32, 12.0f32);
+}
+
+pub fn sf_w108_xpbd_delta_lambda(constraint_err: f32, inv_mass_sum: f32, alpha_tilde: f32) -> f32 {
+    let denom: f32 = max(inv_mass_sum + alpha_tilde, 0.00001f32);
+    return (0.0f32 - constraint_err) / denom;
+}
+
+pub fn sf_w108_maccormack_clamp(phi_fwd: f32, phi_orig: f32, phi_rev: f32, lo: f32, hi: f32) -> f32 {
+    return clamp(phi_fwd + 0.5f32 * (phi_orig - phi_rev), lo, hi);
+}
+
+pub fn sf_w108_bezier_micro_relief(t_in: f32, h0: f32, h1: f32, h2: f32) -> f32 {
+    let t: f32 = clamp(t_in, 0.0f32, 1.0f32);
+    let omt: f32 = 1.0f32 - t;
+    return omt * omt * h0 + 2.0f32 * omt * t * h1 + t * t * h2;
+}

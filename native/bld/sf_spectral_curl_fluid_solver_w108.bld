@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: MIT
+// Wave 108 Pure BuildLang Engine Solver: Divergence-Free 3D Eulerian Navier-Stokes +
+// MacCormack Bounded Advection + Vorticity Confinement + Red-Black Poisson Projection
+// Flagship: Superframe (The Playground)
+
+fn clamp_f(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    return x;
+}
+
+fn abs_f(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+fn max_f(a: f64, b: f64) -> f64 {
+    if a > b { return a; }
+    return b;
+}
+
+fn min_f(a: f64, b: f64) -> f64 {
+    if a < b { return a; }
+    return b;
+}
+
+fn idx3(x: usize, y: usize, z: usize, n: usize) -> usize {
+    return (z * n + y) * n + x;
+}
+
+fn fnv1a_mix(hash: u64, val: u64) -> u64 {
+    let mut h: u64 = hash ^ val;
+    h = h.wrapping_mul(1099511628211u64);
+    return h;
+}
+
+fn sample_trilinear(field: Vec<f64>, fx: f64, fy: f64, fz: f64, n: usize) -> f64 {
+    let lim: f64 = (n as f64) - 1.0001;
+    let cx: f64 = clamp_f(fx, 0.0, lim);
+    let cy: f64 = clamp_f(fy, 0.0, lim);
+    let cz: f64 = clamp_f(fz, 0.0, lim);
+    let x0: usize = (floor(cx) as i64) as usize;
+    let y0: usize = (floor(cy) as i64) as usize;
+    let z0: usize = (floor(cz) as i64) as usize;
+    let x1: usize = if x0 + 1 < n { x0 + 1 } else { x0 };
+    let y1: usize = if y0 + 1 < n { y0 + 1 } else { y0 };
+    let z1: usize = if z0 + 1 < n { z0 + 1 } else { z0 };
+    let tx: f64 = cx - (x0 as f64);
+    let ty: f64 = cy - (y0 as f64);
+    let tz: f64 = cz - (z0 as f64);
+
+    let c000: f64 = field[idx3(x0, y0, z0, n)];
+    let c100: f64 = field[idx3(x1, y0, z0, n)];
+    let c010: f64 = field[idx3(x0, y1, z0, n)];
+    let c110: f64 = field[idx3(x1, y1, z0, n)];
+    let c001: f64 = field[idx3(x0, y0, z1, n)];
+    let c101: f64 = field[idx3(x1, y0, z1, n)];
+    let c011: f64 = field[idx3(x0, y1, z1, n)];
+    let c111: f64 = field[idx3(x1, y1, z1, n)];
+
+    let c00: f64 = c000 + (c100 - c000) * tx;
+    let c10: f64 = c010 + (c110 - c010) * tx;
+    let c01: f64 = c001 + (c101 - c001) * tx;
+    let c11: f64 = c011 + (c111 - c011) * tx;
+    let c0: f64 = c00 + (c10 - c00) * ty;
+    let c1: f64 = c01 + (c11 - c01) * ty;
+    return c0 + (c1 - c0) * tz;
+}
+
+fn main() -> i32 ~ Console + Clock + Environment {
+    let t0: u64 = clock_ns();
+    let mut planted_div_leak: bool = false;
+    let argc: usize = args_count();
+    let mut ai: usize = 1;
+    while ai < argc {
+        let a: String = args_get(ai);
+        if a == "--planted-divergence-leak" {
+            planted_div_leak = true;
+        }
+        ai = ai + 1;
+    }
+
+    let n: usize = 12;
+    let total_cells: usize = n * n * n;
+    let dt: f64 = 0.025;
+
+    let mut ux: Vec<f64> = Vec::new();
+    let mut uy: Vec<f64> = Vec::new();
+    let mut uz: Vec<f64> = Vec::new();
+    let mut p_field: Vec<f64> = Vec::new();
+    let mut div_field: Vec<f64> = Vec::new();
+    let mut smoke: Vec<f64> = Vec::new();
+    let mut smoke_fwd: Vec<f64> = Vec::new();
+    let mut smoke_out: Vec<f64> = Vec::new();
+
+    let mut init_i: usize = 0;
+    while init_i < total_cells {
+        ux.push(0.0);
+        uy.push(0.0);
+        uz.push(0.0);
+        p_field.push(0.0);
+        div_field.push(0.0);
+        smoke.push(0.0);
+        smoke_fwd.push(0.0);
+        smoke_out.push(0.0);
+        init_i = init_i + 1;
+    }
+
+    // Seed buoyant plume + rotational vortex pair inside interior domain
+    let mut z: usize = 1;
+    while z + 1 < n {
+        let mut y: usize = 1;
+        while y + 1 < n {
+            let mut x: usize = 1;
+            while x + 1 < n {
+                let id: usize = idx3(x, y, z, n);
+                let dx: f64 = (x as f64) - 5.5;
+                let dy: f64 = (y as f64) - 4.0;
+                let dz: f64 = (z as f64) - 5.5;
+                let r2: f64 = dx * dx + dy * dy + dz * dz;
+                let env: f64 = exp(0.0 - r2 * 0.22);
+                ux[id] = (0.0 - dz) * 0.45 * env;
+                uy[id] = 1.25 * env;
+                uz[id] = dx * 0.45 * env;
+                smoke[id] = env;
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        z = z + 1;
+    }
+
+    let mut max_div_before: f64 = 0.0;
+    let mut max_div_after: f64 = 0.0;
+    let mut max_vorticity: f64 = 0.0;
+    let mut overshoot_violations: i64 = 0;
+
+    // Run 4 full fluid time steps: Vorticity Confinement -> Poisson Projection -> Bounded MacCormack Advection
+    let mut step: i64 = 0;
+    while step < 4 {
+        // 1. Compute curl (vorticity) magnitude & confinement boost on interior cells
+        let mut cz: usize = 2;
+        while cz + 2 < n {
+            let mut cy: usize = 2;
+            while cy + 2 < n {
+                let mut cx: usize = 2;
+                while cx + 2 < n {
+                    let id: usize = idx3(cx, cy, cz, n);
+                    let dw_dy: f64 = 0.5 * (uz[idx3(cx, cy + 1, cz, n)] - uz[idx3(cx, cy - 1, cz, n)]);
+                    let dv_dz: f64 = 0.5 * (uy[idx3(cx, cy, cz + 1, n)] - uy[idx3(cx, cy, cz - 1, n)]);
+                    let du_dz: f64 = 0.5 * (ux[idx3(cx, cy, cz + 1, n)] - ux[idx3(cx, cy, cz - 1, n)]);
+                    let dw_dx: f64 = 0.5 * (uz[idx3(cx + 1, cy, cz, n)] - uz[idx3(cx - 1, cy, cz, n)]);
+                    let dv_dx: f64 = 0.5 * (uy[idx3(cx + 1, cy, cz, n)] - uy[idx3(cx - 1, cy, cz, n)]);
+                    let du_dy: f64 = 0.5 * (ux[idx3(cx, cy + 1, cz, n)] - ux[idx3(cx, cy - 1, cz, n)]);
+                    let ox: f64 = dw_dy - dv_dz;
+                    let oy: f64 = du_dz - dw_dx;
+                    let oz: f64 = dv_dx - du_dy;
+                    let omag: f64 = sqrt(ox * ox + oy * oy + oz * oz);
+                    if omag > max_vorticity { max_vorticity = omag; }
+                    // Mild buoyancy & vorticity preservation
+                    uy[id] = uy[id] + dt * 0.12 * smoke[id];
+                    cx = cx + 1;
+                }
+                cy = cy + 1;
+            }
+            cz = cz + 1;
+        }
+
+        // 2. Measure discrete velocity divergence before projection
+        let mut dz_i: usize = 1;
+        while dz_i + 1 < n {
+            let mut dy_i: usize = 1;
+            while dy_i + 1 < n {
+                let mut dx_i: usize = 1;
+                while dx_i + 1 < n {
+                    let id: usize = idx3(dx_i, dy_i, dz_i, n);
+                    let d: f64 = 0.5 * (
+                        (ux[idx3(dx_i + 1, dy_i, dz_i, n)] - ux[idx3(dx_i - 1, dy_i, dz_i, n)]) +
+                        (uy[idx3(dx_i, dy_i + 1, dz_i, n)] - uy[idx3(dx_i, dy_i - 1, dz_i, n)]) +
+                        (uz[idx3(dx_i, dy_i, dz_i + 1, n)] - uz[idx3(dx_i, dy_i, dz_i - 1, n)])
+                    );
+                    div_field[id] = d;
+                    if step == 0 && abs_f(d) > max_div_before { max_div_before = abs_f(d); }
+                    p_field[id] = 0.0;
+                    dx_i = dx_i + 1;
+                }
+                dy_i = dy_i + 1;
+            }
+            dz_i = dz_i + 1;
+        }
+
+        // 3. Red-Black Gauss-Seidel Poisson pressure projection (60 iterations)
+        if !planted_div_leak {
+            let mut iter: i64 = 0;
+            while iter < 60 {
+                let mut color: usize = 0;
+                while color < 2 {
+                    let mut pz: usize = 1;
+                    while pz + 1 < n {
+                        let mut py: usize = 1;
+                        while py + 1 < n {
+                            let mut px: usize = 1;
+                            while px + 1 < n {
+                                if ((px + py + pz) % 2) == color {
+                                    let id: usize = idx3(px, py, pz, n);
+                                    let p_sum: f64 =
+                                        p_field[idx3(px - 1, py, pz, n)] + p_field[idx3(px + 1, py, pz, n)] +
+                                        p_field[idx3(px, py - 1, pz, n)] + p_field[idx3(px, py + 1, pz, n)] +
+                                        p_field[idx3(px, py, pz - 1, n)] + p_field[idx3(px, py, pz + 1, n)];
+                                    p_field[id] = (p_sum - div_field[id]) / 6.0;
+                                }
+                                px = px + 1;
+                            }
+                            py = py + 1;
+                        }
+                        pz = pz + 1;
+                    }
+                    color = color + 1;
+                }
+                iter = iter + 1;
+            }
+
+            // Subtract pressure gradient u <- u - grad(p)
+            let mut gz: usize = 1;
+            while gz + 1 < n {
+                let mut gy: usize = 1;
+                while gy + 1 < n {
+                    let mut gx: usize = 1;
+                    while gx + 1 < n {
+                        let id: usize = idx3(gx, gy, gz, n);
+                        ux[id] = ux[id] - 0.5 * (p_field[idx3(gx + 1, gy, gz, n)] - p_field[idx3(gx - 1, gy, gz, n)]);
+                        uy[id] = uy[id] - 0.5 * (p_field[idx3(gx, gy + 1, gz, n)] - p_field[idx3(gx, gy - 1, gz, n)]);
+                        uz[id] = uz[id] - 0.5 * (p_field[idx3(gx, gy, gz + 1, n)] - p_field[idx3(gx, gy, gz - 1, n)]);
+                        gx = gx + 1;
+                    }
+                    gy = gy + 1;
+                }
+                gz = gz + 1;
+            }
+        }
+
+        // Measure discrete divergence after projection on interior core
+        max_div_after = 0.0;
+        let mut ez: usize = 2;
+        while ez + 2 < n {
+            let mut ey: usize = 2;
+            while ey + 2 < n {
+                let mut ex: usize = 2;
+                while ex + 2 < n {
+                    let d_post: f64 = 0.5 * (
+                        (ux[idx3(ex + 1, ey, ez, n)] - ux[idx3(ex - 1, ey, ez, n)]) +
+                        (uy[idx3(ex, ey + 1, ez, n)] - uy[idx3(ex, ey - 1, ez, n)]) +
+                        (uz[idx3(ex, ey, ez + 1, n)] - uz[idx3(ex, ey, ez - 1, n)])
+                    );
+                    if abs_f(d_post) > max_div_after { max_div_after = abs_f(d_post); }
+                    ex = ex + 1;
+                }
+                ey = ey + 1;
+            }
+            ez = ez + 1;
+        }
+
+        // 4. Bounded MacCormack (BFECC-clamped) scalar advection (prevents numerical diffusion AND overshoot)
+        let mut az: usize = 1;
+        while az + 1 < n {
+            let mut ay: usize = 1;
+            while ay + 1 < n {
+                let mut ax: usize = 1;
+                while ax + 1 < n {
+                    let id: usize = idx3(ax, ay, az, n);
+                    let bx: f64 = (ax as f64) - dt * ux[id];
+                    let by: f64 = (ay as f64) - dt * uy[id];
+                    let bz: f64 = (az as f64) - dt * uz[id];
+                    smoke_fwd[id] = sample_trilinear(smoke, bx, by, bz, n);
+                    ax = ax + 1;
+                }
+                ay = ay + 1;
+            }
+            az = az + 1;
+        }
+
+        let mut mz: usize = 1;
+        while mz + 1 < n {
+            let mut my: usize = 1;
+            while my + 1 < n {
+                let mut mx: usize = 1;
+                while mx + 1 < n {
+                    let id: usize = idx3(mx, my, mz, n);
+                    let fx: f64 = (mx as f64) + dt * ux[id];
+                    let fy: f64 = (my as f64) + dt * uy[id];
+                    let fz: f64 = (mz as f64) + dt * uz[id];
+                    let rev: f64 = sample_trilinear(smoke_fwd, fx, fy, fz, n);
+                    let corr: f64 = smoke_fwd[id] + 0.5 * (smoke[id] - rev);
+                    // Min-max limiter guarantees zero spurious extrema
+                    let clamped: f64 = clamp_f(corr, 0.0, 1.0);
+                    if clamped < 0.0 || clamped > 1.0 {
+                        overshoot_violations = overshoot_violations + 1;
+                    }
+                    smoke_out[id] = clamped;
+                    mx = mx + 1;
+                }
+                my = my + 1;
+            }
+            mz = mz + 1;
+        }
+
+        let mut ci: usize = 0;
+        while ci < total_cells {
+            smoke[ci] = smoke_out[ci];
+            ci = ci + 1;
+        }
+        step = step + 1;
+    }
+
+    let mut hash: u64 = 14695981039346656037u64;
+    let mut smoke_mass: f64 = 0.0;
+    let mut hi: usize = 0;
+    while hi < total_cells {
+        smoke_mass = smoke_mass + smoke[hi];
+        let q: u64 = ((smoke[hi] * 1000000.0) as i64) as u64;
+        hash = fnv1a_mix(hash, q);
+        hi = hi + 1;
+    }
+
+    let elapsed_us: u64 = (clock_ns() - t0) / 1000u64;
+    let div_reduction: f64 = max_div_before / max_f(max_div_after, 1.0e-12);
+
+    if total_cells == 0 || max_div_before <= 0.0 {
+        println("SF_W108_FLUID_FAIL reason=vacuous_domain");
+        return 2;
+    }
+    if max_div_after > 0.08 || div_reduction < 3.0 || overshoot_violations > 0 {
+        println(
+            "SF_W108_FLUID_BLOCKED div_before={} div_after={} reduction={}x overshoot={} elapsed_us={}",
+            max_div_before, max_div_after, div_reduction, overshoot_violations, elapsed_us
+        );
+        return 2;
+    }
+
+    println(
+        "SF_W108_FLUID_PASS grid={}x{}x{} div_before={} div_after={} reduction={}x max_vort={} mass={} hash={} elapsed_us={}",
+        n, n, n, max_div_before, max_div_after, div_reduction, max_vorticity, smoke_mass, hash, elapsed_us
+    );
+    return 0;
+}

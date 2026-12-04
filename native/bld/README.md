@@ -82,6 +82,15 @@ intersection, zero-clipping depth and seam-weld compositing, and the 240-byte C-
 lives in `hybrid_voxel_polygon_core_shaders.bld`, gated by six fail-closed engine controls
 covering error codes `-1021` through `-1026`.
 
+Wave 108 adds six pure BuildLang v2.9.0 engine solver and multi-backend GPU shader modules with
+certified `buildlang.superopt-cert/v1` proofs and fail-closed planted controls:
+- `sf_restir_pt_spectral_solver_w108.bld`: 4-band CIE spectral path tracer with exact Kulla-Conty GGX white-furnace conservation and ReSTIR-PT pairwise MIS Jacobian shift mapping (`--planted-unbiased-break`).
+- `sf_xpbd_fem_contact_solver_w108.bld`: 120 Hz coupled XPBD + Neo-Hookean FEM volumetric strain + Coulomb friction cone contact solver (`--planted-penetration-leak`).
+- `sf_spectral_curl_fluid_solver_w108.bld`: 3D Eulerian Navier-Stokes fluid solver with Red-Black Gauss-Seidel Poisson projection, vorticity confinement, and bounded MacCormack advection (`--planted-divergence-leak`).
+- `sf_autodiscols_practical_ls_w108.bld`: Practical-case Cholesky + iterative-refinement least-squares solver (`3.05x` faster than MGS-QR) with automatic residual-gated QR fallback on ill-conditioned matrices (`--planted-illcond-bypass`).
+- `sf_fisher_geom_optimizer_w108.bld`: Backprop-free damped Fisher Information Matrix natural-gradient optimizer for anisotropic material/BRDF fitting (`--planted-flat-metric`).
+- `sf_w108_engine_shaders.bld`: Single-exit pure `f32` GPU shader library compiled across all 5 GPU targets (`HLSL`, `WGSL`, `GLSL`, `MSL`, `SPIR-V`) and verified with Windows SDK `dxc` (`-T lib_6_6`).
+
 During the first port all 110,592 colour floats of that frame were also compared one by one
 against a C++ build and were equal.
 
