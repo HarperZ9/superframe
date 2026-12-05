@@ -12,6 +12,7 @@
 //   superframe explore --n 240 [--seed s]       sample, render, score, gate and rank; writes a run folder and channels
 //   superframe rerank <run-dir>                 re-rank a run after the scorer or ranking changed (no rendering)
 //   superframe room [--port 8742]                the assistive room on 127.0.0.1 (local only)
+//   superframe studio [--port 8743]              the BuildLang WASM 3D viewport studio on 127.0.0.1 (local only)
 //   superframe gallery <run-dir> [--port 8731]  serve a run's gallery; keep and kill steer later runs
 //   superframe verdict <run-dir> <id> keep|kill record a verdict without the gallery
 //   superframe channels                         the saved channels (named recipes found by the explorer)
@@ -71,6 +72,7 @@ async function main() {
     }
     case 'rerank': { const { rerank } = await import('../explore/explore.mjs'); const { ranked, summary } = rerank(resolve(pos[1])); return console.log(JSON.stringify({ blocked: summary.blocked, best: ranked.map(r => ({ id: r.id, channel: r.channel, quality: r.quality, novelty: r.novelty })) }, null, 1)); }
     case 'room': { const { startRoom } = await import('../room/serve.mjs'); startRoom(Number(flag('port', 8742))); return; }
+    case 'studio': { const { startStudio } = await import('../studio-viewport/serve.mjs'); startStudio(Number(flag('port', 8743))); return; }
     case 'gallery': return gallery(resolve(pos[1]), Number(flag('port', 8731)));
     case 'verdict': { const { verdict } = await import('../explore/explore.mjs'); verdict(resolve(pos[1]), pos[2], pos[3]); return console.log(`${pos[2]}: ${pos[3]}`); }
     case 'channels': { const d = new URL('../channels/', import.meta.url); if (!existsSync(d)) return; for (const f of readdirSync(d)) { const c = JSON.parse(readFileSync(new URL(f, d), 'utf8')); console.log(`${c.name.padEnd(48)} q ${c.quality}  nov ${c.novelty}  ${c.lanes.join(' / ')}`); } return; }

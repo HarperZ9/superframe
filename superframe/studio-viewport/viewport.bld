@@ -1,0 +1,1657 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zain Dana Harper.
+//
+// Superframe Studio 3D Viewport, Modeling Editor, and Import/Export Engine.
+// 100% pure BuildLang compiled to WebAssembly (`buildc viewport.bld --target wasm -O 2`).
+// Owns camera, projection, ray-AABB picking, 7 parametric primitives (including
+// InfiniteDiffusion Laplacian terrain), 6 modeling modifiers, Undo, ASCII OBJ
+// import, OBJ/STL/glTF export, WebGL2 Cook-Torrance GGX PBR shading, and UI.
+
+mod web_surface;
+
+// ============================================================================
+// Persistent Engine State (WebAssembly module globals)
+// ============================================================================
+
+static mut GL_CTX: i64 = 0;
+static mut PROG_SKY: i64 = 0;
+static mut PROG_PBR: i64 = 0;
+static mut PROG_LINE: i64 = 0;
+static mut FRAME_NUM: i64 = 0;
+static mut SCENE_DIRTY: bool = true;
+
+// Camera & environment
+static mut CAM_YAW: f64 = 0.68;
+static mut CAM_PITCH: f64 = 0.42;
+static mut CAM_DIST: f64 = 9.5;
+static mut CAM_TX: f64 = 0.0;
+static mut CAM_TY: f64 = 0.6;
+static mut CAM_TZ: f64 = 0.0;
+static mut CAM_ORTHO: bool = false;
+static mut WIRE_MODE: bool = false;
+static mut THEME_DAY: bool = false;
+static mut SUN_AZ: f64 = 0.72;
+static mut SUN_EL: f64 = 0.52;
+static mut EXPOSURE: f64 = 1.15;
+static mut DRAG_DOWN: bool = false;
+static mut DRAG_MOVED: f64 = 0.0;
+
+// Geometry pools (SoA)
+static mut POOL_PX: Vec<f64> = Vec::new();
+static mut POOL_PY: Vec<f64> = Vec::new();
+static mut POOL_PZ: Vec<f64> = Vec::new();
+static mut POOL_NX: Vec<f64> = Vec::new();
+static mut POOL_NY: Vec<f64> = Vec::new();
+static mut POOL_NZ: Vec<f64> = Vec::new();
+static mut POOL_I0: Vec<i64> = Vec::new();
+static mut POOL_I1: Vec<i64> = Vec::new();
+static mut POOL_I2: Vec<i64> = Vec::new();
+
+// Object table (SoA)
+static mut OBJ_KIND: Vec<i64> = Vec::new();
+static mut OBJ_V_OFF: Vec<i64> = Vec::new();
+static mut OBJ_V_CNT: Vec<i64> = Vec::new();
+static mut OBJ_I_OFF: Vec<i64> = Vec::new();
+static mut OBJ_I_CNT: Vec<i64> = Vec::new();
+static mut OBJ_TX: Vec<f64> = Vec::new();
+static mut OBJ_TY: Vec<f64> = Vec::new();
+static mut OBJ_TZ: Vec<f64> = Vec::new();
+static mut OBJ_SX: Vec<f64> = Vec::new();
+static mut OBJ_SY: Vec<f64> = Vec::new();
+static mut OBJ_SZ: Vec<f64> = Vec::new();
+static mut OBJ_RY: Vec<f64> = Vec::new();
+static mut OBJ_CR: Vec<f64> = Vec::new();
+static mut OBJ_CG: Vec<f64> = Vec::new();
+static mut OBJ_CB: Vec<f64> = Vec::new();
+static mut OBJ_ROUGH: Vec<f64> = Vec::new();
+static mut OBJ_METAL: Vec<f64> = Vec::new();
+static mut OBJ_ALIVE: Vec<i64> = Vec::new();
+
+static mut SEL_ID: i64 = -1;
+
+// Single-level fast undo snapshot for selected object geometry/transform
+static mut UNDO_VALID: bool = false;
+static mut UNDO_ID: i64 = -1;
+static mut UNDO_V_OFF: i64 = 0;
+static mut UNDO_V_CNT: i64 = 0;
+static mut UNDO_I_OFF: i64 = 0;
+static mut UNDO_I_CNT: i64 = 0;
+static mut UNDO_TX: f64 = 0.0;
+static mut UNDO_TY: f64 = 0.0;
+static mut UNDO_TZ: f64 = 0.0;
+static mut UNDO_SX: f64 = 1.0;
+static mut UNDO_SY: f64 = 1.0;
+static mut UNDO_SZ: f64 = 1.0;
+static mut UNDO_RY: f64 = 0.0;
+
+// Import staging buffer (written by host.js before calling on_import_file)
+static mut IMPORT_BUF: Vec<u8> = Vec::new();
+
+// ============================================================================
+// Pure BuildLang Number Formatting (no WASM-unsupported sprintf/substring)
+// ============================================================================
+
+fn digit_str(d: i64) -> str {
+    if d == 0 { "0" }
+    else if d == 1 { "1" }
+    else if d == 2 { "2" }
+    else if d == 3 { "3" }
+    else if d == 4 { "4" }
+    else if d == 5 { "5" }
+    else if d == 6 { "6" }
+    else if d == 7 { "7" }
+    else if d == 8 { "8" }
+    else { "9" }
+}
+
+fn fmt_i64(n0: i64) -> str {
+    if n0 == 0 {
+        return "0";
+    }
+    let neg: bool = n0 < 0;
+    let mut n: i64 = if neg { -n0 } else { n0 };
+    let mut out: str = "";
+    while n > 0 {
+        out = digit_str(n % 10) + out;
+        n = n / 10;
+    }
+    if neg { "-" + out } else { out }
+}
+
+fn fmt_f64_2(x0: f64) -> str {
+    let neg: bool = x0 < 0.0;
+    let ax: f64 = if neg { -x0 } else { x0 };
+    let scaled: i64 = (ax * 100.0 + 0.5) as i64;
+    let whole: i64 = scaled / 100;
+    let frac: i64 = scaled % 100;
+    let f1: i64 = frac / 10;
+    let f2: i64 = frac % 10;
+    let body: str = fmt_i64(whole) + "." + digit_str(f1) + digit_str(f2);
+    if neg { "-" + body } else { body }
+}
+
+fn push_str_bytes(buf: Vec<u8>, s: str) -> i64 {
+    let n: i64 = s.len() as i64;
+    let mut i: i64 = 0;
+    while i < n {
+        buf.push(s[i as usize]);
+        i = i + 1;
+    }
+    n
+}
+
+fn kind_name(k: i64) -> str {
+    if k == 1 { "Cube" }
+    else if k == 2 { "UV Sphere" }
+    else if k == 3 { "Cylinder" }
+    else if k == 4 { "Cone" }
+    else if k == 5 { "Torus" }
+    else if k == 6 { "Laplacian Terrain" }
+    else if k == 7 { "Lathe Lantern" }
+    else { "Imported OBJ" }
+}
+
+// ============================================================================
+// Geometry Helpers & Parametric Primitives
+// ============================================================================
+
+fn laplacian_terrain_h(x: f64, z: f64, phase: f64, amp: f64) -> f64 {
+    let b0: f64 = sin(x * 0.42 + phase) * cos(z * 0.39 - phase * 0.5);
+    let b1: f64 = 0.45 * sin(x * 1.15 - z * 0.87 + phase * 1.3);
+    let b2: f64 = 0.20 * cos(x * 2.60 + z * 2.35 - phase * 0.7);
+    let b3: f64 = 0.08 * sin(x * 5.80 - z * 5.10 + phase * 2.1);
+    (amp * (b0 + b1 + b2 + b3)) / 1.73
+}
+
+fn recompute_normals_range(v_off: i64, v_cnt: i64, i_off: i64, i_cnt: i64) -> i64 {
+    let mut k: i64 = 0;
+    while k < v_cnt {
+        let vi: usize = (v_off + k) as usize;
+        POOL_NX[vi] = 0.0;
+        POOL_NY[vi] = 0.0;
+        POOL_NZ[vi] = 0.0;
+        k = k + 1;
+    }
+    let mut t: i64 = 0;
+    while t < i_cnt {
+        let ti: usize = (i_off + t) as usize;
+        let ia: usize = (v_off + POOL_I0[ti]) as usize;
+        let ib: usize = (v_off + POOL_I1[ti]) as usize;
+        let ic: usize = (v_off + POOL_I2[ti]) as usize;
+        let ux: f64 = POOL_PX[ib] - POOL_PX[ia];
+        let uy: f64 = POOL_PY[ib] - POOL_PY[ia];
+        let uz: f64 = POOL_PZ[ib] - POOL_PZ[ia];
+        let vx: f64 = POOL_PX[ic] - POOL_PX[ia];
+        let vy: f64 = POOL_PY[ic] - POOL_PY[ia];
+        let vz: f64 = POOL_PZ[ic] - POOL_PZ[ia];
+        let nx: f64 = uy * vz - uz * vy;
+        let ny: f64 = uz * vx - ux * vz;
+        let nz: f64 = ux * vy - uy * vx;
+        POOL_NX[ia] = POOL_NX[ia] + nx;
+        POOL_NY[ia] = POOL_NY[ia] + ny;
+        POOL_NZ[ia] = POOL_NZ[ia] + nz;
+        POOL_NX[ib] = POOL_NX[ib] + nx;
+        POOL_NY[ib] = POOL_NY[ib] + ny;
+        POOL_NZ[ib] = POOL_NZ[ib] + nz;
+        POOL_NX[ic] = POOL_NX[ic] + nx;
+        POOL_NY[ic] = POOL_NY[ic] + ny;
+        POOL_NZ[ic] = POOL_NZ[ic] + nz;
+        t = t + 1;
+    }
+    k = 0;
+    while k < v_cnt {
+        let vi: usize = (v_off + k) as usize;
+        let nx: f64 = POOL_NX[vi];
+        let ny: f64 = POOL_NY[vi];
+        let nz: f64 = POOL_NZ[vi];
+        let l: f64 = sqrt(nx * nx + ny * ny + nz * nz);
+        if l > 1.0e-12 {
+            POOL_NX[vi] = nx / l;
+            POOL_NY[vi] = ny / l;
+            POOL_NZ[vi] = nz / l;
+        } else {
+            POOL_NY[vi] = 1.0;
+        }
+        k = k + 1;
+    }
+    0
+}
+
+fn push_vert(x: f64, y: f64, z: f64) -> i64 {
+    POOL_PX.push(x);
+    POOL_PY.push(y);
+    POOL_PZ.push(z);
+    POOL_NX.push(0.0);
+    POOL_NY.push(1.0);
+    POOL_NZ.push(0.0);
+    0
+}
+
+fn push_tri(a: i64, b: i64, c: i64) -> i64 {
+    POOL_I0.push(a);
+    POOL_I1.push(b);
+    POOL_I2.push(c);
+    0
+}
+
+fn register_object(
+    kind: i64,
+    v_off: i64,
+    v_cnt: i64,
+    i_off: i64,
+    i_cnt: i64,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+    cr: f64,
+    cg: f64,
+    cb: f64,
+    rough: f64,
+    metal: f64,
+) -> i64 {
+    let _rn: i64 = recompute_normals_range(v_off, v_cnt, i_off, i_cnt);
+    let id: i64 = OBJ_KIND.len() as i64;
+    OBJ_KIND.push(kind);
+    OBJ_V_OFF.push(v_off);
+    OBJ_V_CNT.push(v_cnt);
+    OBJ_I_OFF.push(i_off);
+    OBJ_I_CNT.push(i_cnt);
+    OBJ_TX.push(tx);
+    OBJ_TY.push(ty);
+    OBJ_TZ.push(tz);
+    OBJ_SX.push(1.0);
+    OBJ_SY.push(1.0);
+    OBJ_SZ.push(1.0);
+    OBJ_RY.push(0.0);
+    OBJ_CR.push(cr);
+    OBJ_CG.push(cg);
+    OBJ_CB.push(cb);
+    OBJ_ROUGH.push(rough);
+    OBJ_METAL.push(metal);
+    OBJ_ALIVE.push(1);
+    SEL_ID = id;
+    SCENE_DIRTY = true;
+    id
+}
+
+fn add_cube(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let h: f64 = 0.75;
+    let _v0: i64 = push_vert(-h, -h, -h);
+    let _v1: i64 = push_vert( h, -h, -h);
+    let _v2: i64 = push_vert( h,  h, -h);
+    let _v3: i64 = push_vert(-h,  h, -h);
+    let _v4: i64 = push_vert(-h, -h,  h);
+    let _v5: i64 = push_vert( h, -h,  h);
+    let _v6: i64 = push_vert( h,  h,  h);
+    let _v7: i64 = push_vert(-h,  h,  h);
+    let _t0: i64 = push_tri(4, 5, 6); let _t1: i64 = push_tri(4, 6, 7);
+    let _t2: i64 = push_tri(1, 0, 3); let _t3: i64 = push_tri(1, 3, 2);
+    let _t4: i64 = push_tri(3, 7, 6); let _t5: i64 = push_tri(3, 6, 2);
+    let _t6: i64 = push_tri(0, 1, 5); let _t7: i64 = push_tri(0, 5, 4);
+    let _t8: i64 = push_tri(5, 1, 2); let _t9: i64 = push_tri(5, 2, 6);
+    let _t10: i64 = push_tri(0, 4, 7); let _t11: i64 = push_tri(0, 7, 3);
+    register_object(1, v_off, 8, i_off, 12, tx, ty, tz, 0.78, 0.64, 0.44, 0.36, 0.12)
+}
+
+fn add_sphere(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let stacks: i64 = 14;
+    let slices: i64 = 20;
+    let rad: f64 = 0.85;
+    let pi: f64 = 3.141592653589793;
+    let mut r: i64 = 0;
+    while r <= stacks {
+        let phi: f64 = pi * (r as f64) / (stacks as f64);
+        let sp: f64 = sin(phi);
+        let cp: f64 = cos(phi);
+        let mut s: i64 = 0;
+        while s <= slices {
+            let th: f64 = 2.0 * pi * (s as f64) / (slices as f64);
+            let _v: i64 = push_vert(rad * sp * cos(th), rad * cp, rad * sp * sin(th));
+            s = s + 1;
+        }
+        r = r + 1;
+    }
+    let stride: i64 = slices + 1;
+    r = 0;
+    while r < stacks {
+        let mut s: i64 = 0;
+        while s < slices {
+            let a: i64 = r * stride + s;
+            let b: i64 = a + stride;
+            let _t1: i64 = push_tri(a, b, a + 1);
+            let _t2: i64 = push_tri(a + 1, b, b + 1);
+            s = s + 1;
+        }
+        r = r + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(2, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.72, 0.79, 0.84, 0.22, 0.65)
+}
+
+fn add_cylinder(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let segs: i64 = 20;
+    let rad: f64 = 0.65;
+    let h: f64 = 0.9;
+    let pi: f64 = 3.141592653589793;
+    let _cb: i64 = push_vert(0.0, -h, 0.0);
+    let _ct: i64 = push_vert(0.0, h, 0.0);
+    let mut s: i64 = 0;
+    while s < segs {
+        let th: f64 = 2.0 * pi * (s as f64) / (segs as f64);
+        let cx: f64 = rad * cos(th);
+        let cz: f64 = rad * sin(th);
+        let _vb: i64 = push_vert(cx, -h, cz);
+        let _vt: i64 = push_vert(cx,  h, cz);
+        s = s + 1;
+    }
+    s = 0;
+    while s < segs {
+        let nx: i64 = (s + 1) % segs;
+        let b0: i64 = 2 + s * 2;
+        let t0: i64 = b0 + 1;
+        let b1: i64 = 2 + nx * 2;
+        let t1: i64 = b1 + 1;
+        let _s1: i64 = push_tri(b0, b1, t1);
+        let _s2: i64 = push_tri(b0, t1, t0);
+        let _cap_b: i64 = push_tri(0, b1, b0);
+        let _cap_t: i64 = push_tri(1, t0, t1);
+        s = s + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(3, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.64, 0.68, 0.72, 0.30, 0.75)
+}
+
+fn add_cone(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let segs: i64 = 20;
+    let rad: f64 = 0.80;
+    let h: f64 = 1.0;
+    let pi: f64 = 3.141592653589793;
+    let _cb: i64 = push_vert(0.0, -h * 0.5, 0.0);
+    let _tip: i64 = push_vert(0.0, h * 0.9, 0.0);
+    let mut s: i64 = 0;
+    while s < segs {
+        let th: f64 = 2.0 * pi * (s as f64) / (segs as f64);
+        let _v: i64 = push_vert(rad * cos(th), -h * 0.5, rad * sin(th));
+        s = s + 1;
+    }
+    s = 0;
+    while s < segs {
+        let nx: i64 = (s + 1) % segs;
+        let _s1: i64 = push_tri(2 + s, 2 + nx, 1);
+        let _cb1: i64 = push_tri(0, 2 + nx, 2 + s);
+        s = s + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(4, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.84, 0.55, 0.36, 0.42, 0.10)
+}
+
+fn add_torus(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let maj: i64 = 22;
+    let min_s: i64 = 12;
+    let r_maj: f64 = 0.82;
+    let r_min: f64 = 0.28;
+    let pi: f64 = 3.141592653589793;
+    let mut i: i64 = 0;
+    while i < maj {
+        let u: f64 = 2.0 * pi * (i as f64) / (maj as f64);
+        let cu: f64 = cos(u);
+        let su: f64 = sin(u);
+        let mut j: i64 = 0;
+        while j < min_s {
+            let v: f64 = 2.0 * pi * (j as f64) / (min_s as f64);
+            let rr: f64 = r_maj + r_min * cos(v);
+            let _v: i64 = push_vert(rr * cu, r_min * sin(v), rr * su);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < maj {
+        let ni: i64 = (i + 1) % maj;
+        let mut j: i64 = 0;
+        while j < min_s {
+            let nj: i64 = (j + 1) % min_s;
+            let a: i64 = i * min_s + j;
+            let b: i64 = ni * min_s + j;
+            let c: i64 = ni * min_s + nj;
+            let d: i64 = i * min_s + nj;
+            let _t1: i64 = push_tri(a, b, c);
+            let _t2: i64 = push_tri(a, c, d);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(5, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.86, 0.71, 0.34, 0.20, 0.88)
+}
+
+fn add_terrain(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let n: i64 = 20;
+    let span: f64 = 7.0;
+    let mut rz: i64 = 0;
+    while rz <= n {
+        let fz: f64 = ((rz as f64) / (n as f64) - 0.5) * span;
+        let mut rx: i64 = 0;
+        while rx <= n {
+            let fx: f64 = ((rx as f64) / (n as f64) - 0.5) * span;
+            let fy: f64 = laplacian_terrain_h(fx, fz, 1.25, 1.25);
+            let _v: i64 = push_vert(fx, fy, fz);
+            rx = rx + 1;
+        }
+        rz = rz + 1;
+    }
+    let stride: i64 = n + 1;
+    rz = 0;
+    while rz < n {
+        let mut rx: i64 = 0;
+        while rx < n {
+            let a: i64 = rz * stride + rx;
+            let b: i64 = a + stride;
+            let _t1: i64 = push_tri(a, b, a + 1);
+            let _t2: i64 = push_tri(a + 1, b, b + 1);
+            rx = rx + 1;
+        }
+        rz = rz + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(6, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.42, 0.54, 0.47, 0.72, 0.04)
+}
+
+fn add_lantern(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let rings: i64 = 10;
+    let segs: i64 = 18;
+    let pi: f64 = 3.141592653589793;
+    let mut r: i64 = 0;
+    while r <= rings {
+        let u: f64 = (r as f64) / (rings as f64);
+        let y: f64 = (u - 0.5) * 1.9;
+        let rad: f64 = 0.22 + 0.58 * sin(u * pi) + 0.08 * cos(u * 6.0 * pi);
+        let mut s: i64 = 0;
+        while s < segs {
+            let th: f64 = 2.0 * pi * (s as f64) / (segs as f64);
+            let _v: i64 = push_vert(rad * cos(th), y, rad * sin(th));
+            s = s + 1;
+        }
+        r = r + 1;
+    }
+    r = 0;
+    while r < rings {
+        let mut s: i64 = 0;
+        while s < segs {
+            let ns: i64 = (s + 1) % segs;
+            let a: i64 = r * segs + s;
+            let b: i64 = r * segs + ns;
+            let c: i64 = (r + 1) * segs + ns;
+            let d: i64 = (r + 1) * segs + s;
+            let _t1: i64 = push_tri(a, b, c);
+            let _t2: i64 = push_tri(a, c, d);
+            s = s + 1;
+        }
+        r = r + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(7, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.88, 0.72, 0.42, 0.28, 0.55)
+}
+
+// ============================================================================
+// Undo & Live Modeling Modifiers
+// ============================================================================
+
+fn save_undo(id: i64) -> i64 {
+    if id < 0 || id >= (OBJ_KIND.len() as i64) {
+        return 0;
+    }
+    let idx: usize = id as usize;
+    UNDO_VALID = true;
+    UNDO_ID = id;
+    UNDO_V_OFF = OBJ_V_OFF[idx];
+    UNDO_V_CNT = OBJ_V_CNT[idx];
+    UNDO_I_OFF = OBJ_I_OFF[idx];
+    UNDO_I_CNT = OBJ_I_CNT[idx];
+    UNDO_TX = OBJ_TX[idx];
+    UNDO_TY = OBJ_TY[idx];
+    UNDO_TZ = OBJ_TZ[idx];
+    UNDO_SX = OBJ_SX[idx];
+    UNDO_SY = OBJ_SY[idx];
+    UNDO_SZ = OBJ_SZ[idx];
+    UNDO_RY = OBJ_RY[idx];
+    0
+}
+
+fn clone_selected_mesh(id: i64) -> i64 {
+    let idx: usize = id as usize;
+    let old_vo: i64 = OBJ_V_OFF[idx];
+    let old_vc: i64 = OBJ_V_CNT[idx];
+    let old_io: i64 = OBJ_I_OFF[idx];
+    let old_ic: i64 = OBJ_I_CNT[idx];
+    let new_vo: i64 = POOL_PX.len() as i64;
+    let new_io: i64 = POOL_I0.len() as i64;
+    let mut k: i64 = 0;
+    while k < old_vc {
+        let s: usize = (old_vo + k) as usize;
+        let _v: i64 = push_vert(POOL_PX[s], POOL_PY[s], POOL_PZ[s]);
+        k = k + 1;
+    }
+    let mut t: i64 = 0;
+    while t < old_ic {
+        let s: usize = (old_io + t) as usize;
+        let _tr: i64 = push_tri(POOL_I0[s], POOL_I1[s], POOL_I2[s]);
+        t = t + 1;
+    }
+    OBJ_V_OFF[idx] = new_vo;
+    OBJ_I_OFF[idx] = new_io;
+    let _rn: i64 = recompute_normals_range(new_vo, old_vc, new_io, old_ic);
+    0
+}
+
+fn mod_subdivide(id: i64) -> i64 {
+    if id < 0 { return 0; }
+    let idx: usize = id as usize;
+    let old_vo: i64 = OBJ_V_OFF[idx];
+    let old_vc: i64 = OBJ_V_CNT[idx];
+    let old_io: i64 = OBJ_I_OFF[idx];
+    let old_ic: i64 = OBJ_I_CNT[idx];
+    if old_ic > 6000 { return 0; }
+    let _su: i64 = save_undo(id);
+    let new_vo: i64 = POOL_PX.len() as i64;
+    let new_io: i64 = POOL_I0.len() as i64;
+    let mut k: i64 = 0;
+    while k < old_vc {
+        let s: usize = (old_vo + k) as usize;
+        let _v: i64 = push_vert(POOL_PX[s], POOL_PY[s], POOL_PZ[s]);
+        k = k + 1;
+    }
+    let mut next_v: i64 = old_vc;
+    let mut t: i64 = 0;
+    while t < old_ic {
+        let ts: usize = (old_io + t) as usize;
+        let a: i64 = POOL_I0[ts];
+        let b: i64 = POOL_I1[ts];
+        let c: i64 = POOL_I2[ts];
+        let ia: usize = (old_vo + a) as usize;
+        let ib: usize = (old_vo + b) as usize;
+        let ic: usize = (old_vo + c) as usize;
+        let ab: i64 = next_v;
+        let _v1: i64 = push_vert(0.5 * (POOL_PX[ia] + POOL_PX[ib]), 0.5 * (POOL_PY[ia] + POOL_PY[ib]), 0.5 * (POOL_PZ[ia] + POOL_PZ[ib]));
+        let bc: i64 = next_v + 1;
+        let _v2: i64 = push_vert(0.5 * (POOL_PX[ib] + POOL_PX[ic]), 0.5 * (POOL_PY[ib] + POOL_PY[ic]), 0.5 * (POOL_PZ[ib] + POOL_PZ[ic]));
+        let ca: i64 = next_v + 2;
+        let _v3: i64 = push_vert(0.5 * (POOL_PX[ic] + POOL_PX[ia]), 0.5 * (POOL_PY[ic] + POOL_PY[ia]), 0.5 * (POOL_PZ[ic] + POOL_PZ[ia]));
+        next_v = next_v + 3;
+        let _t0: i64 = push_tri(a, ab, ca);
+        let _t1: i64 = push_tri(ab, b, bc);
+        let _t2: i64 = push_tri(ca, bc, c);
+        let _t3: i64 = push_tri(ab, bc, ca);
+        t = t + 1;
+    }
+    let new_vc: i64 = (POOL_PX.len() as i64) - new_vo;
+    let new_ic: i64 = (POOL_I0.len() as i64) - new_io;
+    OBJ_V_OFF[idx] = new_vo;
+    OBJ_V_CNT[idx] = new_vc;
+    OBJ_I_OFF[idx] = new_io;
+    OBJ_I_CNT[idx] = new_ic;
+    let _rn: i64 = recompute_normals_range(new_vo, new_vc, new_io, new_ic);
+    SCENE_DIRTY = true;
+    1
+}
+
+fn mod_extrude_top(id: i64) -> i64 {
+    if id < 0 { return 0; }
+    let _su: i64 = save_undo(id);
+    let _cl: i64 = clone_selected_mesh(id);
+    let idx: usize = id as usize;
+    let vo: i64 = OBJ_V_OFF[idx];
+    let vc: i64 = OBJ_V_CNT[idx];
+    let mut min_y: f64 = 1.0e9;
+    let mut max_y: f64 = -1.0e9;
+    let mut k: i64 = 0;
+    while k < vc {
+        let y: f64 = POOL_PY[(vo + k) as usize];
+        if y < min_y { min_y = y; }
+        if y > max_y { max_y = y; }
+        k = k + 1;
+    }
+    let mid_y: f64 = 0.5 * (min_y + max_y);
+    k = 0;
+    while k < vc {
+        let vi: usize = (vo + k) as usize;
+        if POOL_PY[vi] >= mid_y {
+            POOL_PY[vi] = POOL_PY[vi] + 0.42;
+            POOL_PX[vi] = POOL_PX[vi] * 0.90;
+            POOL_PZ[vi] = POOL_PZ[vi] * 0.90;
+        }
+        k = k + 1;
+    }
+    let _rn: i64 = recompute_normals_range(vo, vc, OBJ_I_OFF[idx], OBJ_I_CNT[idx]);
+    SCENE_DIRTY = true;
+    1
+}
+
+fn mod_displace(id: i64) -> i64 {
+    if id < 0 { return 0; }
+    let _su: i64 = save_undo(id);
+    let _cl: i64 = clone_selected_mesh(id);
+    let idx: usize = id as usize;
+    let vo: i64 = OBJ_V_OFF[idx];
+    let vc: i64 = OBJ_V_CNT[idx];
+    let mut k: i64 = 0;
+    while k < vc {
+        let vi: usize = (vo + k) as usize;
+        let px: f64 = POOL_PX[vi];
+        let py: f64 = POOL_PY[vi];
+        let pz: f64 = POOL_PZ[vi];
+        let d: f64 = 0.16 * sin(px * 3.1 + py * 2.3) * cos(pz * 3.1 - py * 1.7);
+        POOL_PX[vi] = px + POOL_NX[vi] * d;
+        POOL_PY[vi] = py + POOL_NY[vi] * d;
+        POOL_PZ[vi] = pz + POOL_NZ[vi] * d;
+        k = k + 1;
+    }
+    let _rn: i64 = recompute_normals_range(vo, vc, OBJ_I_OFF[idx], OBJ_I_CNT[idx]);
+    SCENE_DIRTY = true;
+    1
+}
+
+fn mod_taper_twist(id: i64) -> i64 {
+    if id < 0 { return 0; }
+    let _su: i64 = save_undo(id);
+    let _cl: i64 = clone_selected_mesh(id);
+    let idx: usize = id as usize;
+    let vo: i64 = OBJ_V_OFF[idx];
+    let vc: i64 = OBJ_V_CNT[idx];
+    let mut k: i64 = 0;
+    while k < vc {
+        let vi: usize = (vo + k) as usize;
+        let px: f64 = POOL_PX[vi];
+        let py: f64 = POOL_PY[vi];
+        let pz: f64 = POOL_PZ[vi];
+        let tap: f64 = 1.0 - 0.18 * py;
+        let ang: f64 = py * 0.45;
+        let ca: f64 = cos(ang);
+        let sa: f64 = sin(ang);
+        let rx: f64 = (px * ca - pz * sa) * tap;
+        let rz: f64 = (px * sa + pz * ca) * tap;
+        POOL_PX[vi] = rx;
+        POOL_PZ[vi] = rz;
+        k = k + 1;
+    }
+    let _rn: i64 = recompute_normals_range(vo, vc, OBJ_I_OFF[idx], OBJ_I_CNT[idx]);
+    SCENE_DIRTY = true;
+    1
+}
+
+fn mod_mirror_x(id: i64) -> i64 {
+    if id < 0 { return 0; }
+    let _su: i64 = save_undo(id);
+    let idx: usize = id as usize;
+    let old_vo: i64 = OBJ_V_OFF[idx];
+    let old_vc: i64 = OBJ_V_CNT[idx];
+    let old_io: i64 = OBJ_I_OFF[idx];
+    let old_ic: i64 = OBJ_I_CNT[idx];
+    let new_vo: i64 = POOL_PX.len() as i64;
+    let new_io: i64 = POOL_I0.len() as i64;
+    let mut k: i64 = 0;
+    while k < old_vc {
+        let s: usize = (old_vo + k) as usize;
+        let _v: i64 = push_vert(POOL_PX[s] + 0.85, POOL_PY[s], POOL_PZ[s]);
+        k = k + 1;
+    }
+    k = 0;
+    while k < old_vc {
+        let s: usize = (old_vo + k) as usize;
+        let _v: i64 = push_vert(-POOL_PX[s] - 0.85, POOL_PY[s], POOL_PZ[s]);
+        k = k + 1;
+    }
+    let mut t: i64 = 0;
+    while t < old_ic {
+        let ts: usize = (old_io + t) as usize;
+        let a: i64 = POOL_I0[ts];
+        let b: i64 = POOL_I1[ts];
+        let c: i64 = POOL_I2[ts];
+        let _t1: i64 = push_tri(a, b, c);
+        let _t2: i64 = push_tri(old_vc + a, old_vc + c, old_vc + b);
+        t = t + 1;
+    }
+    OBJ_V_OFF[idx] = new_vo;
+    OBJ_V_CNT[idx] = old_vc * 2;
+    OBJ_I_OFF[idx] = new_io;
+    OBJ_I_CNT[idx] = old_ic * 2;
+    let _rn: i64 = recompute_normals_range(new_vo, old_vc * 2, new_io, old_ic * 2);
+    SCENE_DIRTY = true;
+    1
+}
+
+// ============================================================================
+// Pure BuildLang ASCII OBJ Importer & OBJ / STL / glTF Exporters
+// ============================================================================
+
+pub fn import_begin(n: i64) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    let mut i: i64 = 0;
+    while i < n {
+        v.push(0_u8);
+        i = i + 1;
+    }
+    IMPORT_BUF = v;
+    IMPORT_BUF
+}
+
+fn is_ws(b: i64) -> bool {
+    b == 32 || b == 9 || b == 13
+}
+
+fn parse_f64_from(buf: Vec<u8>, pos0: i64, end: i64) -> f64 {
+    let mut i: i64 = pos0;
+    while i < end && is_ws(buf[i as usize] as i64) { i = i + 1; }
+    let mut neg: bool = false;
+    if i < end && (buf[i as usize] as i64) == 45 { neg = true; i = i + 1; }
+    else if i < end && (buf[i as usize] as i64) == 43 { i = i + 1; }
+    let mut val: f64 = 0.0;
+    while i < end {
+        let b: i64 = buf[i as usize] as i64;
+        if b >= 48 && b <= 57 {
+            val = val * 10.0 + ((b - 48) as f64);
+            i = i + 1;
+        } else {
+            break;
+        }
+    }
+    if i < end && (buf[i as usize] as i64) == 46 {
+        i = i + 1;
+        let mut scale: f64 = 0.1;
+        while i < end {
+            let b: i64 = buf[i as usize] as i64;
+            if b >= 48 && b <= 57 {
+                val = val + ((b - 48) as f64) * scale;
+                scale = scale * 0.1;
+                i = i + 1;
+            } else {
+                break;
+            }
+        }
+    }
+    if neg { -val } else { val }
+}
+
+fn skip_token(buf: Vec<u8>, pos0: i64, end: i64) -> i64 {
+    let mut i: i64 = pos0;
+    while i < end && is_ws(buf[i as usize] as i64) { i = i + 1; }
+    while i < end && !is_ws(buf[i as usize] as i64) && (buf[i as usize] as i64) != 10 { i = i + 1; }
+    i
+}
+
+fn parse_obj_index(buf: Vec<u8>, pos0: i64, end: i64, v_cnt: i64) -> i64 {
+    let mut i: i64 = pos0;
+    while i < end && is_ws(buf[i as usize] as i64) { i = i + 1; }
+    let mut neg: bool = false;
+    if i < end && (buf[i as usize] as i64) == 45 { neg = true; i = i + 1; }
+    let mut n: i64 = 0;
+    let mut any: bool = false;
+    while i < end {
+        let b: i64 = buf[i as usize] as i64;
+        if b >= 48 && b <= 57 {
+            n = n * 10 + (b - 48);
+            any = true;
+            i = i + 1;
+        } else {
+            break;
+        }
+    }
+    if !any { return -1; }
+    if neg { v_cnt - n } else { n - 1 }
+}
+
+pub fn on_import_file(_tag: i64) -> i64 ~ Foreign {
+    let n: i64 = IMPORT_BUF.len() as i64;
+    if n <= 0 { return 0; }
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let mut pos: i64 = 0;
+    while pos < n {
+        let mut eol: i64 = pos;
+        while eol < n && (IMPORT_BUF[eol as usize] as i64) != 10 { eol = eol + 1; }
+        let mut p: i64 = pos;
+        while p < eol && is_ws(IMPORT_BUF[p as usize] as i64) { p = p + 1; }
+        if p + 2 < eol {
+            let c0: i64 = IMPORT_BUF[p as usize] as i64;
+            let c1: i64 = IMPORT_BUF[(p + 1) as usize] as i64;
+            if c0 == 118 && is_ws(c1) {
+                let p1: i64 = p + 2;
+                let x: f64 = parse_f64_from(IMPORT_BUF, p1, eol);
+                let p2: i64 = skip_token(IMPORT_BUF, p1, eol);
+                let y: f64 = parse_f64_from(IMPORT_BUF, p2, eol);
+                let p3: i64 = skip_token(IMPORT_BUF, p2, eol);
+                let z: f64 = parse_f64_from(IMPORT_BUF, p3, eol);
+                let _v: i64 = push_vert(x, y, z);
+            } else if c0 == 102 && is_ws(c1) {
+                let vc_now: i64 = (POOL_PX.len() as i64) - v_off;
+                let mut cur: i64 = p + 2;
+                let mut f0: i64 = -1;
+                let mut prev: i64 = -1;
+                while cur < eol {
+                    while cur < eol && is_ws(IMPORT_BUF[cur as usize] as i64) { cur = cur + 1; }
+                    if cur >= eol { break; }
+                    let vi: i64 = parse_obj_index(IMPORT_BUF, cur, eol, vc_now);
+                    cur = skip_token(IMPORT_BUF, cur, eol);
+                    if vi >= 0 && vi < vc_now {
+                        if f0 < 0 {
+                            f0 = vi;
+                        } else if prev < 0 {
+                            prev = vi;
+                        } else {
+                            let _t: i64 = push_tri(f0, prev, vi);
+                            prev = vi;
+                        }
+                    }
+                }
+            }
+        }
+        pos = eol + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    if v_cnt > 0 && i_cnt > 0 {
+        // Normalize imported mesh to unit radius centered at origin
+        let mut minx: f64 = 1.0e9; let mut maxx: f64 = -1.0e9;
+        let mut miny: f64 = 1.0e9; let mut maxy: f64 = -1.0e9;
+        let mut minz: f64 = 1.0e9; let mut maxz: f64 = -1.0e9;
+        let mut k: i64 = 0;
+        while k < v_cnt {
+            let vi: usize = (v_off + k) as usize;
+            let x: f64 = POOL_PX[vi]; let y: f64 = POOL_PY[vi]; let z: f64 = POOL_PZ[vi];
+            if x < minx { minx = x; } if x > maxx { maxx = x; }
+            if y < miny { miny = y; } if y > maxy { maxy = y; }
+            if z < minz { minz = z; } if z > maxz { maxz = z; }
+            k = k + 1;
+        }
+        let cx: f64 = 0.5 * (minx + maxx);
+        let cy: f64 = 0.5 * (miny + maxy);
+        let cz: f64 = 0.5 * (minz + maxz);
+        let dx: f64 = maxx - minx;
+        let dy: f64 = maxy - miny;
+        let dz: f64 = maxz - minz;
+        let mut span: f64 = dx;
+        if dy > span { span = dy; }
+        if dz > span { span = dz; }
+        let sc: f64 = if span > 1.0e-6 { 2.0 / span } else { 1.0 };
+        k = 0;
+        while k < v_cnt {
+            let vi: usize = (v_off + k) as usize;
+            POOL_PX[vi] = (POOL_PX[vi] - cx) * sc;
+            POOL_PY[vi] = (POOL_PY[vi] - cy) * sc;
+            POOL_PZ[vi] = (POOL_PZ[vi] - cz) * sc;
+            k = k + 1;
+        }
+        let _id: i64 = register_object(8, v_off, v_cnt, i_off, i_cnt, 0.0, 1.0, 0.0, 0.80, 0.78, 0.72, 0.35, 0.25);
+        let _ui: i64 = refresh_ui();
+        let _st: i64 = dom_text("status-msg", "Imported OBJ (" + fmt_i64(v_cnt) + " verts, " + fmt_i64(i_cnt) + " tris)");
+        return 1;
+    }
+    let _st2: i64 = dom_text("status-msg", "Import failed: no OBJ vertices or faces found");
+    0
+}
+
+fn export_scene_obj() -> i64 ~ Foreign {
+    let out: Vec<u8> = Vec::new();
+    let _h: i64 = push_str_bytes(out, "# Superframe Studio Viewport (BuildLang WASM)\n");
+    let mut base_v: i64 = 1;
+    let n_obj: i64 = OBJ_KIND.len() as i64;
+    let mut oid: i64 = 0;
+    while oid < n_obj {
+        let idx: usize = oid as usize;
+        if OBJ_ALIVE[idx] != 0 {
+            let _o: i64 = push_str_bytes(out, "o " + kind_name(OBJ_KIND[idx]) + "_" + fmt_i64(oid) + "\n");
+            let vo: i64 = OBJ_V_OFF[idx];
+            let vc: i64 = OBJ_V_CNT[idx];
+            let io: i64 = OBJ_I_OFF[idx];
+            let ic: i64 = OBJ_I_CNT[idx];
+            let ca: f64 = cos(OBJ_RY[idx]);
+            let sa: f64 = sin(OBJ_RY[idx]);
+            let mut k: i64 = 0;
+            while k < vc {
+                let vi: usize = (vo + k) as usize;
+                let lx: f64 = POOL_PX[vi] * OBJ_SX[idx];
+                let ly: f64 = POOL_PY[vi] * OBJ_SY[idx];
+                let lz: f64 = POOL_PZ[vi] * OBJ_SZ[idx];
+                let wx: f64 = lx * ca - lz * sa + OBJ_TX[idx];
+                let wy: f64 = ly + OBJ_TY[idx];
+                let wz: f64 = lx * sa + lz * ca + OBJ_TZ[idx];
+                let _l: i64 = push_str_bytes(out, "v " + fmt_f64_2(wx) + " " + fmt_f64_2(wy) + " " + fmt_f64_2(wz) + "\n");
+                k = k + 1;
+            }
+            let mut t: i64 = 0;
+            while t < ic {
+                let ti: usize = (io + t) as usize;
+                let a: i64 = base_v + POOL_I0[ti];
+                let b: i64 = base_v + POOL_I1[ti];
+                let c: i64 = base_v + POOL_I2[ti];
+                let _f: i64 = push_str_bytes(out, "f " + fmt_i64(a) + " " + fmt_i64(b) + " " + fmt_i64(c) + "\n");
+                t = t + 1;
+            }
+            base_v = base_v + vc;
+        }
+        oid = oid + 1;
+    }
+    let bytes: i64 = dl_bytes("superframe-scene.obj", "text/plain", out);
+    let _st: i64 = dom_text("status-msg", "Exported OBJ (" + fmt_i64(bytes) + " bytes)");
+    bytes
+}
+
+fn export_scene_stl() -> i64 ~ Foreign {
+    let out: Vec<u8> = Vec::new();
+    let _h: i64 = push_str_bytes(out, "solid superframe_scene\n");
+    let n_obj: i64 = OBJ_KIND.len() as i64;
+    let mut oid: i64 = 0;
+    while oid < n_obj {
+        let idx: usize = oid as usize;
+        if OBJ_ALIVE[idx] != 0 {
+            let vo: i64 = OBJ_V_OFF[idx];
+            let io: i64 = OBJ_I_OFF[idx];
+            let ic: i64 = OBJ_I_CNT[idx];
+            let ca: f64 = cos(OBJ_RY[idx]);
+            let sa: f64 = sin(OBJ_RY[idx]);
+            let mut t: i64 = 0;
+            while t < ic {
+                let ti: usize = (io + t) as usize;
+                let ia: usize = (vo + POOL_I0[ti]) as usize;
+                let ib: usize = (vo + POOL_I1[ti]) as usize;
+                let icv: usize = (vo + POOL_I2[ti]) as usize;
+                let ax: f64 = POOL_PX[ia] * OBJ_SX[idx] * ca - POOL_PZ[ia] * OBJ_SZ[idx] * sa + OBJ_TX[idx];
+                let ay: f64 = POOL_PY[ia] * OBJ_SY[idx] + OBJ_TY[idx];
+                let az: f64 = POOL_PX[ia] * OBJ_SX[idx] * sa + POOL_PZ[ia] * OBJ_SZ[idx] * ca + OBJ_TZ[idx];
+                let bx: f64 = POOL_PX[ib] * OBJ_SX[idx] * ca - POOL_PZ[ib] * OBJ_SZ[idx] * sa + OBJ_TX[idx];
+                let by: f64 = POOL_PY[ib] * OBJ_SY[idx] + OBJ_TY[idx];
+                let bz: f64 = POOL_PX[ib] * OBJ_SX[idx] * sa + POOL_PZ[ib] * OBJ_SZ[idx] * ca + OBJ_TZ[idx];
+                let cx: f64 = POOL_PX[icv] * OBJ_SX[idx] * ca - POOL_PZ[icv] * OBJ_SZ[idx] * sa + OBJ_TX[idx];
+                let cy: f64 = POOL_PY[icv] * OBJ_SY[idx] + OBJ_TY[idx];
+                let cz: f64 = POOL_PX[icv] * OBJ_SX[idx] * sa + POOL_PZ[icv] * OBJ_SZ[idx] * ca + OBJ_TZ[idx];
+                let _s0: i64 = push_str_bytes(out, "facet normal 0 1 0\nouter loop\n");
+                let _s1: i64 = push_str_bytes(out, "vertex " + fmt_f64_2(ax) + " " + fmt_f64_2(ay) + " " + fmt_f64_2(az) + "\n");
+                let _s2: i64 = push_str_bytes(out, "vertex " + fmt_f64_2(bx) + " " + fmt_f64_2(by) + " " + fmt_f64_2(bz) + "\n");
+                let _s3: i64 = push_str_bytes(out, "vertex " + fmt_f64_2(cx) + " " + fmt_f64_2(cy) + " " + fmt_f64_2(cz) + "\n");
+                let _s4: i64 = push_str_bytes(out, "endloop\nendfacet\n");
+                t = t + 1;
+            }
+        }
+        oid = oid + 1;
+    }
+    let _e: i64 = push_str_bytes(out, "endsolid superframe_scene\n");
+    let bytes: i64 = dl_bytes("superframe-scene.stl", "text/plain", out);
+    let _st: i64 = dom_text("status-msg", "Exported STL (" + fmt_i64(bytes) + " bytes)");
+    bytes
+}
+
+// ============================================================================
+// Camera, View-Projection Matrix, and Ray-AABB Picking
+// ============================================================================
+
+fn cam_eye_x() -> f64 { CAM_TX + CAM_DIST * cos(CAM_PITCH) * sin(CAM_YAW) }
+fn cam_eye_y() -> f64 { CAM_TY + CAM_DIST * sin(CAM_PITCH) }
+fn cam_eye_z() -> f64 { CAM_TZ + CAM_DIST * cos(CAM_PITCH) * cos(CAM_YAW) }
+
+fn upload_mvp(prog: i64, aspect: f64) -> i64 ~ Foreign {
+    let ex: f64 = cam_eye_x();
+    let ey: f64 = cam_eye_y();
+    let ez: f64 = cam_eye_z();
+    let mut fx: f64 = CAM_TX - ex;
+    let mut fy: f64 = CAM_TY - ey;
+    let mut fz: f64 = CAM_TZ - ez;
+    let fl: f64 = sqrt(fx * fx + fy * fy + fz * fz) + 1.0e-12;
+    fx = fx / fl; fy = fy / fl; fz = fz / fl;
+    // right = normalize(cross(f, up(0,1,0))) = (-fz, 0, fx)
+    let mut rx: f64 = -fz;
+    let mut rz: f64 = fx;
+    let rl: f64 = sqrt(rx * rx + rz * rz) + 1.0e-12;
+    rx = rx / rl; rz = rz / rl;
+    // up = cross(r, f)
+    let ux: f64 = -rz * fy;
+    let uy: f64 = rz * fx - rx * fz;
+    let uz: f64 = rx * fy;
+
+    // View matrix rows (dot(r, p-e), dot(u, p-e), -dot(f, p-e))
+    let tx: f64 = -(rx * ex + rz * ez);
+    let ty: f64 = -(ux * ex + uy * ey + uz * ez);
+    let tz: f64 = (fx * ex + fy * ey + fz * ez);
+
+    // Projection scales
+    let mut px: f64 = 0.0;
+    let mut py: f64 = 0.0;
+    let mut pz: f64 = 0.0;
+    let mut pw: f64 = 0.0;
+    let mut w_z: f64 = 0.0;
+    let mut w_w: f64 = 0.0;
+    if CAM_ORTHO {
+        let sc: f64 = 1.0 / (CAM_DIST * 0.45);
+        px = sc / aspect;
+        py = sc;
+        pz = -2.0 / 200.0;
+        pw = -1.0;
+        w_z = 0.0;
+        w_w = 1.0;
+    } else {
+        let fy_p: f64 = 1.0 / tan(0.42);
+        let near_z: f64 = 0.1;
+        let far_z: f64 = 160.0;
+        px = fy_p / aspect;
+        py = fy_p;
+        pz = (far_z + near_z) / (near_z - far_z);
+        pw = (2.0 * far_z * near_z) / (near_z - far_z);
+        w_z = -1.0;
+        w_w = 0.0;
+    }
+
+    // Clip = P * V * [x,y,z,1]^T (passed as 4 rows to shader)
+    let _u0: i64 = gl_u4f(GL_CTX, prog, "uMvp0", px * rx, 0.0, px * rz, px * tx);
+    let _u1: i64 = gl_u4f(GL_CTX, prog, "uMvp1", py * ux, py * uy, py * uz, py * ty);
+    let _u2: i64 = gl_u4f(GL_CTX, prog, "uMvp2", pz * (-fx), pz * (-fy), pz * (-fz), pz * tz + pw);
+    let _u3: i64 = gl_u4f(GL_CTX, prog, "uMvp3", w_z * (-fx), w_z * (-fy), w_z * (-fz), w_z * tz + w_w);
+    0
+}
+
+fn ray_aabb_hit(
+    ox: f64, oy: f64, oz: f64,
+    dx: f64, dy: f64, dz: f64,
+    minx: f64, miny: f64, minz: f64,
+    maxx: f64, maxy: f64, maxz: f64,
+) -> f64 {
+    let mut tmin: f64 = -1.0e9;
+    let mut tmax: f64 = 1.0e9;
+    let invx: f64 = if dx.abs() > 1.0e-9 { 1.0 / dx } else { 1.0e9 };
+    let t1x: f64 = (minx - ox) * invx;
+    let t2x: f64 = (maxx - ox) * invx;
+    let lo_x: f64 = if t1x < t2x { t1x } else { t2x };
+    let hi_x: f64 = if t1x > t2x { t1x } else { t2x };
+    if lo_x > tmin { tmin = lo_x; }
+    if hi_x < tmax { tmax = hi_x; }
+
+    let invy: f64 = if dy.abs() > 1.0e-9 { 1.0 / dy } else { 1.0e9 };
+    let t1y: f64 = (miny - oy) * invy;
+    let t2y: f64 = (maxy - oy) * invy;
+    let lo_y: f64 = if t1y < t2y { t1y } else { t2y };
+    let hi_y: f64 = if t1y > t2y { t1y } else { t2y };
+    if lo_y > tmin { tmin = lo_y; }
+    if hi_y < tmax { tmax = hi_y; }
+
+    let invz: f64 = if dz.abs() > 1.0e-9 { 1.0 / dz } else { 1.0e9 };
+    let t1z: f64 = (minz - oz) * invz;
+    let t2z: f64 = (maxz - oz) * invz;
+    let lo_z: f64 = if t1z < t2z { t1z } else { t2z };
+    let hi_z: f64 = if t1z > t2z { t1z } else { t2z };
+    if lo_z > tmin { tmin = lo_z; }
+    if hi_z < tmax { tmax = hi_z; }
+
+    if tmax >= tmin && tmax > 0.0 {
+        if tmin > 0.0 { tmin } else { tmax }
+    } else {
+        -1.0
+    }
+}
+
+fn pick_at_pointer(nx0: f64, ny0: f64) -> i64 ~ Foreign {
+    let cw: f64 = dom_val("canvas.w");
+    let ch: f64 = dom_val("canvas.h");
+    let aspect: f64 = cw / (if ch > 1.0 { ch } else { 1.0 });
+    let ndc_x: f64 = nx0 * 2.0 - 1.0;
+    let ndc_y: f64 = 1.0 - ny0 * 2.0;
+
+    let ex: f64 = cam_eye_x();
+    let ey: f64 = cam_eye_y();
+    let ez: f64 = cam_eye_z();
+    let mut fx: f64 = CAM_TX - ex;
+    let mut fy: f64 = CAM_TY - ey;
+    let mut fz: f64 = CAM_TZ - ez;
+    let fl: f64 = sqrt(fx * fx + fy * fy + fz * fz) + 1.0e-12;
+    fx = fx / fl; fy = fy / fl; fz = fz / fl;
+    let mut rx: f64 = -fz;
+    let mut rz: f64 = fx;
+    let rl: f64 = sqrt(rx * rx + rz * rz) + 1.0e-12;
+    rx = rx / rl; rz = rz / rl;
+    let ux: f64 = -rz * fy;
+    let uy: f64 = rz * fx - rx * fz;
+    let uz: f64 = rx * fy;
+
+    let th: f64 = tan(0.42);
+    let mut dx: f64 = fx + rx * (ndc_x * th * aspect) + ux * (ndc_y * th);
+    let mut dy: f64 = fy + uy * (ndc_y * th);
+    let mut dz: f64 = fz + rz * (ndc_x * th * aspect) + uz * (ndc_y * th);
+    let dl: f64 = sqrt(dx * dx + dy * dy + dz * dz) + 1.0e-12;
+    dx = dx / dl; dy = dy / dl; dz = dz / dl;
+
+    let mut best_id: i64 = -1;
+    let mut best_t: f64 = 1.0e9;
+    let n_obj: i64 = OBJ_KIND.len() as i64;
+    let mut oid: i64 = 0;
+    while oid < n_obj {
+        let idx: usize = oid as usize;
+        if OBJ_ALIVE[idx] != 0 {
+            let vo: i64 = OBJ_V_OFF[idx];
+            let vc: i64 = OBJ_V_CNT[idx];
+            let mut minx: f64 = 1.0e9; let mut maxx: f64 = -1.0e9;
+            let mut miny: f64 = 1.0e9; let mut maxy: f64 = -1.0e9;
+            let mut minz: f64 = 1.0e9; let mut maxz: f64 = -1.0e9;
+            let ca: f64 = cos(OBJ_RY[idx]);
+            let sa: f64 = sin(OBJ_RY[idx]);
+            let mut k: i64 = 0;
+            while k < vc {
+                let vi: usize = (vo + k) as usize;
+                let lx: f64 = POOL_PX[vi] * OBJ_SX[idx];
+                let ly: f64 = POOL_PY[vi] * OBJ_SY[idx];
+                let lz: f64 = POOL_PZ[vi] * OBJ_SZ[idx];
+                let wx: f64 = lx * ca - lz * sa + OBJ_TX[idx];
+                let wy: f64 = ly + OBJ_TY[idx];
+                let wz: f64 = lx * sa + lz * ca + OBJ_TZ[idx];
+                if wx < minx { minx = wx; } if wx > maxx { maxx = wx; }
+                if wy < miny { miny = wy; } if wy > maxy { maxy = wy; }
+                if wz < minz { minz = wz; } if wz > maxz { maxz = wz; }
+                k = k + 1;
+            }
+            let t: f64 = ray_aabb_hit(ex, ey, ez, dx, dy, dz, minx, miny, minz, maxx, maxy, maxz);
+            if t > 0.0 && t < best_t {
+                best_t = t;
+                best_id = oid;
+            }
+        }
+        oid = oid + 1;
+    }
+    if best_id >= 0 {
+        SEL_ID = best_id;
+        let _u: i64 = refresh_ui();
+    }
+    best_id
+}
+
+// ============================================================================
+// WebGL2 Shaders & Frame Renderer
+// ============================================================================
+
+fn compile_shaders() -> i64 ~ Foreign {
+    let sky_vs: str = "#version 300 es\nconst vec2 P[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));out vec2 vUv;void main(){vUv=P[gl_VertexID]*0.5+0.5;gl_Position=vec4(P[gl_VertexID],0.999,1.0);}";
+    let sky_fs: str = "#version 300 es\nprecision highp float;in vec2 vUv;uniform vec4 uBg;uniform vec4 uSun;out vec4 o;void main(){vec3 bot=uBg.rgb;vec3 top=uBg.a>0.5?vec3(0.84,0.88,0.92):vec3(0.03,0.07,0.12);vec3 c=mix(bot,top,pow(clamp(vUv.y,0.0,1.0),0.75));float h=exp(-abs(vUv.y-0.36)*11.0);vec3 glow=uBg.a>0.5?vec3(0.98,0.90,0.76):vec3(0.92,0.58,0.28);c+=glow*h*(uBg.a>0.5?0.18:0.24);o=vec4(c,1.0);}";
+    PROG_SKY = gl_prog(GL_CTX, sky_vs, sky_fs);
+
+    let pbr_vs: str = "#version 300 es\nlayout(location=0) in vec3 aPos;layout(location=1) in vec3 aNrm;layout(location=2) in vec3 aCol;layout(location=3) in vec3 aMat;uniform vec4 uMvp0;uniform vec4 uMvp1;uniform vec4 uMvp2;uniform vec4 uMvp3;out vec3 vPos;out vec3 vNrm;out vec3 vCol;out vec3 vMat;void main(){vPos=aPos;vNrm=aNrm;vCol=aCol;vMat=aMat;vec4 p=vec4(aPos,1.0);gl_Position=vec4(dot(uMvp0,p),dot(uMvp1,p),dot(uMvp2,p),dot(uMvp3,p));}";
+    let pbr_fs: str = "#version 300 es\nprecision highp float;in vec3 vPos;in vec3 vNrm;in vec3 vCol;in vec3 vMat;uniform vec4 uEye;uniform vec4 uSun;uniform vec4 uBg;out vec4 o;const float PI=3.14159265;void main(){vec3 N=normalize(vNrm);vec3 V=normalize(uEye.xyz-vPos);vec3 L=normalize(uSun.xyz);vec3 H=normalize(V+L);float rough=clamp(vMat.x,0.06,1.0);float metal=clamp(vMat.y,0.0,1.0);float sel=vMat.z;vec3 F0=mix(vec3(0.04),vCol,metal);float NdotV=max(dot(N,V),0.001);float NdotL=max(dot(N,L),0.0);float NdotH=max(dot(N,H),0.0);float HdotV=max(dot(H,V),0.0);float a=rough*rough;float a2=a*a;float d=(NdotH*NdotH*(a2-1.0)+1.0);float D=a2/(PI*d*d+1e-5);float k=(rough+1.0)*(rough+1.0)*0.125;float G=(NdotV/(NdotV*(1.0-k)+k))*(NdotL/(NdotL*(1.0-k)+k));vec3 F=F0+(1.0-F0)*pow(1.0-HdotV,5.0);vec3 spec=(D*G*F)/(4.0*NdotV*NdotL+1e-4);vec3 kD=(1.0-F)*(1.0-metal);vec3 sunCol=vec3(1.15,1.04,0.90)*uSun.w;vec3 skyAmb=mix(vec3(0.07,0.11,0.16),vec3(0.36,0.44,0.54),N.y*0.5+0.5);vec3 col=(kD*vCol/PI+spec)*sunCol*NdotL+skyAmb*vCol*(1.0-metal*0.55);float rim=pow(1.0-NdotV,3.0);col+=vec3(0.95,0.68,0.28)*rim*sel*0.55;float dist=length(uEye.xyz-vPos);float fog=1.0-exp(-dist*0.018);col=mix(col,uBg.rgb,clamp(fog,0.0,0.65));col=col/(col+vec3(1.0));col=pow(max(col,vec3(0.0)),vec3(1.0/2.2));o=vec4(col,1.0);}";
+    PROG_PBR = gl_prog(GL_CTX, pbr_vs, pbr_fs);
+
+    let line_vs: str = "#version 300 es\nlayout(location=0) in vec3 aPos;layout(location=1) in vec3 aCol;uniform vec4 uMvp0;uniform vec4 uMvp1;uniform vec4 uMvp2;uniform vec4 uMvp3;out vec3 vCol;void main(){vCol=aCol;vec4 p=vec4(aPos,1.0);gl_Position=vec4(dot(uMvp0,p),dot(uMvp1,p),dot(uMvp2,p),dot(uMvp3,p));}";
+    let line_fs: str = "#version 300 es\nprecision highp float;in vec3 vCol;out vec4 o;void main(){o=vec4(vCol,1.0);}";
+    PROG_LINE = gl_prog(GL_CTX, line_vs, line_fs);
+    0
+}
+
+fn push_line(
+    verts: Vec<f64>,
+    idx: Vec<u32>,
+    x0: f64, y0: f64, z0: f64,
+    x1: f64, y1: f64, z1: f64,
+    r: f64, g: f64, b: f64,
+) -> i64 {
+    let base: u32 = ((verts.len() as i64) / 8) as u32;
+    verts.push(x0); verts.push(y0); verts.push(z0);
+    verts.push(r);  verts.push(g);  verts.push(b);
+    verts.push(0.0); verts.push(0.0);
+    verts.push(x1); verts.push(y1); verts.push(z1);
+    verts.push(r);  verts.push(g);  verts.push(b);
+    verts.push(0.0); verts.push(0.0);
+    idx.push(base);
+    idx.push(base + 1_u32);
+    0
+}
+
+pub fn on_frame(_t_ms: f64) -> i64 ~ Foreign {
+    FRAME_NUM = FRAME_NUM + 1;
+    let cw: f64 = dom_val("canvas.w");
+    let ch: f64 = dom_val("canvas.h");
+    let aspect: f64 = cw / (if ch > 1.0 { ch } else { 1.0 });
+
+    let bg_r: f64 = if THEME_DAY { 0.93 } else { 0.045 };
+    let bg_g: f64 = if THEME_DAY { 0.91 } else { 0.095 };
+    let bg_b: f64 = if THEME_DAY { 0.87 } else { 0.145 };
+    let day_f: f64 = if THEME_DAY { 1.0 } else { 0.0 };
+
+    let _cl: i64 = gl_clear(GL_CTX, 0, bg_r, bg_g, bg_b, 1.0);
+
+    // Sky / Ocean backdrop
+    let sx: f64 = cos(SUN_EL) * sin(SUN_AZ);
+    let sy: f64 = sin(SUN_EL);
+    let sz: f64 = cos(SUN_EL) * cos(SUN_AZ);
+    let _sb: i64 = gl_u4f(GL_CTX, PROG_SKY, "uBg", bg_r, bg_g, bg_b, day_f);
+    let _ss: i64 = gl_u4f(GL_CTX, PROG_SKY, "uSun", sx, sy, sz, EXPOSURE);
+    let _sq: i64 = gl_quad(GL_CTX, PROG_SKY, 0);
+
+    // Ground grid & XYZ axis lines
+    let _lm: i64 = upload_mvp(PROG_LINE, aspect);
+    let lverts: Vec<f64> = Vec::new();
+    let lidx: Vec<u32> = Vec::new();
+    let gr: f64 = if THEME_DAY { 0.72 } else { 0.16 };
+    let gg: f64 = if THEME_DAY { 0.70 } else { 0.24 };
+    let gb: f64 = if THEME_DAY { 0.65 } else { 0.32 };
+    let mut g: i64 = -8;
+    while g <= 8 {
+        if g != 0 {
+            let fg: f64 = g as f64;
+            let _l1: i64 = push_line(lverts, lidx, fg, 0.0, -8.0, fg, 0.0, 8.0, gr, gg, gb);
+            let _l2: i64 = push_line(lverts, lidx, -8.0, 0.0, fg, 8.0, 0.0, fg, gr, gg, gb);
+        }
+        g = g + 1;
+    }
+    let _ax: i64 = push_line(lverts, lidx, -8.0, 0.002, 0.0, 8.0, 0.002, 0.0, 0.85, 0.28, 0.24);
+    let _ay: i64 = push_line(lverts, lidx, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.28, 0.78, 0.38);
+    let _az: i64 = push_line(lverts, lidx, 0.0, 0.002, -8.0, 0.0, 0.002, 8.0, 0.28, 0.56, 0.90);
+    let _gd: i64 = gl_mesh(GL_CTX, PROG_LINE, 0, lverts, lidx, 8, 1);
+
+    // Scene meshes (Cook-Torrance GGX PBR)
+    let _pm: i64 = upload_mvp(PROG_PBR, aspect);
+    let _pe: i64 = gl_u4f(GL_CTX, PROG_PBR, "uEye", cam_eye_x(), cam_eye_y(), cam_eye_z(), 1.0);
+    let _ps: i64 = gl_u4f(GL_CTX, PROG_PBR, "uSun", sx, sy, sz, EXPOSURE);
+    let _pb: i64 = gl_u4f(GL_CTX, PROG_PBR, "uBg", bg_r, bg_g, bg_b, day_f);
+
+    let mverts: Vec<f64> = Vec::new();
+    let midx: Vec<u32> = Vec::new();
+    let n_obj: i64 = OBJ_KIND.len() as i64;
+    let mut oid: i64 = 0;
+    let mut v_base: u32 = 0_u32;
+    let mut tot_v: i64 = 0;
+    let mut tot_t: i64 = 0;
+    while oid < n_obj {
+        let idx: usize = oid as usize;
+        if OBJ_ALIVE[idx] != 0 {
+            let vo: i64 = OBJ_V_OFF[idx];
+            let vc: i64 = OBJ_V_CNT[idx];
+            let io: i64 = OBJ_I_OFF[idx];
+            let ic: i64 = OBJ_I_CNT[idx];
+            let ca: f64 = cos(OBJ_RY[idx]);
+            let sa: f64 = sin(OBJ_RY[idx]);
+            let sel_f: f64 = if oid == SEL_ID { 1.0 } else { 0.0 };
+            let cr: f64 = OBJ_CR[idx];
+            let cg: f64 = OBJ_CG[idx];
+            let cb: f64 = OBJ_CB[idx];
+            let rg: f64 = OBJ_ROUGH[idx];
+            let mt: f64 = OBJ_METAL[idx];
+            let mut k: i64 = 0;
+            while k < vc {
+                let vi: usize = (vo + k) as usize;
+                let lx: f64 = POOL_PX[vi] * OBJ_SX[idx];
+                let ly: f64 = POOL_PY[vi] * OBJ_SY[idx];
+                let lz: f64 = POOL_PZ[vi] * OBJ_SZ[idx];
+                let wx: f64 = lx * ca - lz * sa + OBJ_TX[idx];
+                let wy: f64 = ly + OBJ_TY[idx];
+                let wz: f64 = lx * sa + lz * ca + OBJ_TZ[idx];
+                let nx: f64 = POOL_NX[vi] * ca - POOL_NZ[vi] * sa;
+                let ny: f64 = POOL_NY[vi];
+                let nz: f64 = POOL_NX[vi] * sa + POOL_NZ[vi] * ca;
+                mverts.push(wx); mverts.push(wy); mverts.push(wz);
+                mverts.push(nx); mverts.push(ny); mverts.push(nz);
+                mverts.push(cr); mverts.push(cg); mverts.push(cb);
+                mverts.push(rg); mverts.push(mt); mverts.push(sel_f);
+                k = k + 1;
+            }
+            let mut t: i64 = 0;
+            while t < ic {
+                let ti: usize = (io + t) as usize;
+                let a: u32 = v_base + (POOL_I0[ti] as u32);
+                let b: u32 = v_base + (POOL_I1[ti] as u32);
+                let c: u32 = v_base + (POOL_I2[ti] as u32);
+                if WIRE_MODE {
+                    midx.push(a); midx.push(b);
+                    midx.push(b); midx.push(c);
+                    midx.push(c); midx.push(a);
+                } else {
+                    midx.push(a); midx.push(b); midx.push(c);
+                }
+                t = t + 1;
+            }
+            v_base = v_base + (vc as u32);
+            tot_v = tot_v + vc;
+            tot_t = tot_t + ic;
+        }
+        oid = oid + 1;
+    }
+    let draw_mode: i64 = if WIRE_MODE { 1 } else { 0 };
+    let _md: i64 = gl_mesh(GL_CTX, PROG_PBR, 0, mverts, midx, 12, draw_mode);
+
+    if SCENE_DIRTY || (FRAME_NUM % 30) == 0 {
+        let _ht: i64 = dom_text("hud-stats", fmt_i64(tot_v) + " verts  " + fmt_i64(tot_t) + " tris  frame " + fmt_i64(FRAME_NUM));
+        SCENE_DIRTY = false;
+    }
+    0
+}
+
+// ============================================================================
+// UI Builder & Event Handlers
+// ============================================================================
+
+fn build_style() -> str {
+    "*{box-sizing:border-box}html,body{margin:0;height:100%;font-family:'Hanken Grotesk',system-ui,-apple-system,sans-serif;background:#0b1926;color:#ece5d6;overflow:hidden}" +
+    "html[data-theme='day'],html[data-theme='day'] body{background:#f6f3ec;color:#16130f}" +
+    ".shell{display:grid;grid-template-rows:44px 1fr 30px;height:100vh}" +
+    ".top{display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid rgba(236,229,214,0.16)}" +
+    "html[data-theme='day'] .top{border-bottom:1px solid rgba(22,19,15,0.16)}" +
+    ".brand{font-weight:600;font-size:15px;letter-spacing:-0.01em}" +
+    ".bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}" +
+    ".main{display:grid;grid-template-columns:240px 1fr 264px;min-height:0}" +
+    ".pane{padding:12px;overflow-y:auto;border-right:1px solid rgba(236,229,214,0.14)}" +
+    ".pane.right{border-right:none;border-left:1px solid rgba(236,229,214,0.14)}" +
+    "html[data-theme='day'] .pane{border-color:rgba(22,19,15,0.14)}" +
+    ".vp-wrap{position:relative;min-width:0;min-height:0}" +
+    "#vp{width:100%;height:100%;display:block;cursor:grab}" +
+    "#vp:active{cursor:grabbing}" +
+    ".hud{position:absolute;left:12px;bottom:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;opacity:0.86;pointer-events:none}" +
+    "h3{font-size:12px;font-weight:600;margin:12px 0 6px;opacity:0.78}" +
+    "h3:first-child{margin-top:0}" +
+    "button{background:transparent;color:inherit;border:1px solid rgba(236,229,214,0.26);padding:5px 9px;font:inherit;font-size:12px;cursor:pointer}" +
+    "button:hover{border-color:#d8a448;color:#d8a448}" +
+    "html[data-theme='day'] button{border-color:rgba(22,19,15,0.28)}" +
+    ".grid2{display:grid;grid-template-columns:1fr 1fr;gap:5px}" +
+    ".row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:5px 0;font-size:12px}" +
+    ".row input[type=range]{width:128px}" +
+    ".obj-list{display:flex;flex-direction:column;gap:4px}" +
+    ".obj-item{display:flex;justify-content:space-between;padding:5px 7px;border:1px solid rgba(236,229,214,0.14);font-size:12px}" +
+    ".obj-item.sel{border-color:#d8a448}" +
+    "html[data-theme='day'] .obj-item{border-color:rgba(22,19,15,0.16)}" +
+    ".foot{display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:12px;border-top:1px solid rgba(236,229,214,0.14);opacity:0.84}" +
+    "html[data-theme='day'] .foot{border-top-color:rgba(22,19,15,0.14)}"
+}
+
+fn build_layout_html() -> str {
+    "<div class='shell'>" +
+    "<header class='top'>" +
+      "<div class='brand'>Superframe Studio Viewport (BuildLang WebAssembly)</div>" +
+      "<div class='bar'>" +
+        "<button id='btn-undo'>Undo</button>" +
+        "<button id='btn-wire'>Wireframe</button>" +
+        "<button id='btn-ortho'>Ortho</button>" +
+        "<button id='btn-focus'>Focus</button>" +
+        "<button id='btn-theme'>Day Ground</button>" +
+        "<label style='border:1px solid rgba(236,229,214,0.26);padding:4px 8px;font-size:12px;cursor:pointer'>Import OBJ<input id='file-in' type='file' accept='.obj' style='display:none'></label>" +
+        "<button id='btn-exp-obj'>Export OBJ</button>" +
+        "<button id='btn-exp-stl'>Export STL</button>" +
+      "</div>" +
+    "</header>" +
+    "<div class='main'>" +
+      "<aside class='pane'>" +
+        "<h3>Add Primitive</h3>" +
+        "<div class='grid2'>" +
+          "<button id='add-cube'>Cube</button>" +
+          "<button id='add-sphere'>UV Sphere</button>" +
+          "<button id='add-cyl'>Cylinder</button>" +
+          "<button id='add-cone'>Cone</button>" +
+          "<button id='add-torus'>Torus</button>" +
+          "<button id='add-terrain'>Terrain</button>" +
+          "<button id='add-lantern'>Lantern</button>" +
+          "<button id='btn-del'>Delete</button>" +
+        "</div>" +
+        "<h3>Modeling Modifiers</h3>" +
+        "<div class='grid2'>" +
+          "<button id='mod-sub'>Subdivide 1:4</button>" +
+          "<button id='mod-ext'>Extrude Top</button>" +
+          "<button id='mod-disp'>Displace</button>" +
+          "<button id='mod-taper'>Taper + Twist</button>" +
+          "<button id='mod-mir'>Mirror X</button>" +
+          "<button id='mod-nrm'>Smooth Nrm</button>" +
+        "</div>" +
+        "<h3>Scene Outliner</h3>" +
+        "<div id='outliner' class='obj-list'></div>" +
+      "</aside>" +
+      "<main class='vp-wrap'>" +
+        "<canvas id='vp'></canvas>" +
+        "<div id='hud-stats' class='hud'>Starting WebGL2...</div>" +
+      "</main>" +
+      "<aside class='pane right'>" +
+        "<h3>Selected Object</h3>" +
+        "<div id='sel-label' style='font-size:12px;margin-bottom:8px'>None</div>" +
+        "<div class='row'><span>Pos X</span><input id='in-tx' type='range' min='-6' max='6' step='0.1' value='0'></div>" +
+        "<div class='row'><span>Pos Y</span><input id='in-ty' type='range' min='-3' max='5' step='0.1' value='0'></div>" +
+        "<div class='row'><span>Pos Z</span><input id='in-tz' type='range' min='-6' max='6' step='0.1' value='0'></div>" +
+        "<div class='row'><span>Scale</span><input id='in-sc' type='range' min='0.2' max='3.0' step='0.05' value='1'></div>" +
+        "<div class='row'><span>Spin Y</span><input id='in-ry' type='range' min='-3.14' max='3.14' step='0.05' value='0'></div>" +
+        "<h3>PBR Material</h3>" +
+        "<div class='row'><span>Roughness</span><input id='in-rough' type='range' min='0.08' max='1.0' step='0.02' value='0.35'></div>" +
+        "<div class='row'><span>Metallic</span><input id='in-metal' type='range' min='0.0' max='1.0' step='0.02' value='0.20'></div>" +
+        "<h3>Sun and Exposure</h3>" +
+        "<div class='row'><span>Sun Az</span><input id='in-saz' type='range' min='-3.14' max='3.14' step='0.05' value='0.72'></div>" +
+        "<div class='row'><span>Sun Elev</span><input id='in-sel' type='range' min='0.05' max='1.45' step='0.03' value='0.52'></div>" +
+        "<div class='row'><span>Exposure</span><input id='in-exp' type='range' min='0.4' max='2.4' step='0.05' value='1.15'></div>" +
+      "</aside>" +
+    "</div>" +
+    "<footer class='foot'>" +
+      "<span id='status-msg'>Drag to orbit, Shift+drag to pan, scroll to zoom, click mesh to select, drop .obj to import</span>" +
+      "<span>BuildLang WASM kernel</span>" +
+    "</footer>" +
+    "</div>"
+}
+
+fn refresh_ui() -> i64 ~ Foreign {
+    let mut html: str = "";
+    let n_obj: i64 = OBJ_KIND.len() as i64;
+    let mut oid: i64 = 0;
+    while oid < n_obj {
+        let idx: usize = oid as usize;
+        if OBJ_ALIVE[idx] != 0 {
+            let cls: str = if oid == SEL_ID { "obj-item sel" } else { "obj-item" };
+            html = html + "<div class='" + cls + "'><span>" + kind_name(OBJ_KIND[idx]) + " #" + fmt_i64(oid) + "</span><span>" + fmt_i64(OBJ_I_CNT[idx]) + "t</span></div>";
+        }
+        oid = oid + 1;
+    }
+    let _o: i64 = dom_html("outliner", html);
+    if SEL_ID >= 0 && SEL_ID < n_obj && OBJ_ALIVE[SEL_ID as usize] != 0 {
+        let s: usize = SEL_ID as usize;
+        let _l: i64 = dom_text("sel-label", kind_name(OBJ_KIND[s]) + " #" + fmt_i64(SEL_ID) + " (" + fmt_i64(OBJ_V_CNT[s]) + "v, " + fmt_i64(OBJ_I_CNT[s]) + "t)");
+        let _a1: i64 = dom_attr("in-tx", "value", fmt_f64_2(OBJ_TX[s]));
+        let _a2: i64 = dom_attr("in-ty", "value", fmt_f64_2(OBJ_TY[s]));
+        let _a3: i64 = dom_attr("in-tz", "value", fmt_f64_2(OBJ_TZ[s]));
+        let _a4: i64 = dom_attr("in-sc", "value", fmt_f64_2(OBJ_SX[s]));
+        let _a5: i64 = dom_attr("in-ry", "value", fmt_f64_2(OBJ_RY[s]));
+        let _a6: i64 = dom_attr("in-rough", "value", fmt_f64_2(OBJ_ROUGH[s]));
+        let _a7: i64 = dom_attr("in-metal", "value", fmt_f64_2(OBJ_METAL[s]));
+    } else {
+        let _l2: i64 = dom_text("sel-label", "None");
+    }
+    SCENE_DIRTY = true;
+    0
+}
+
+pub fn on_action(tag: i64) -> i64 ~ Foreign {
+    if tag == 1 { let _id: i64 = add_cube(0.0, 1.2, 0.0); }
+    else if tag == 2 { let _id: i64 = add_sphere(1.6, 1.2, 0.0); }
+    else if tag == 3 { let _id: i64 = add_cylinder(-1.6, 1.1, 0.0); }
+    else if tag == 4 { let _id: i64 = add_cone(0.0, 1.1, 1.6); }
+    else if tag == 5 { let _id: i64 = add_torus(0.0, 1.5, -1.5); }
+    else if tag == 6 { let _id: i64 = add_terrain(0.0, 0.0, 0.0); }
+    else if tag == 7 { let _id: i64 = add_lantern(0.0, 1.4, 0.0); }
+    else if tag == 10 { let _m: i64 = mod_subdivide(SEL_ID); }
+    else if tag == 11 { let _m: i64 = mod_extrude_top(SEL_ID); }
+    else if tag == 12 { let _m: i64 = mod_displace(SEL_ID); }
+    else if tag == 13 { let _m: i64 = mod_taper_twist(SEL_ID); }
+    else if tag == 14 { let _m: i64 = mod_mirror_x(SEL_ID); }
+    else if tag == 15 {
+        if SEL_ID >= 0 {
+            let s: usize = SEL_ID as usize;
+            let _rn: i64 = recompute_normals_range(OBJ_V_OFF[s], OBJ_V_CNT[s], OBJ_I_OFF[s], OBJ_I_CNT[s]);
+        }
+    }
+    else if tag == 20 {
+        if UNDO_VALID && UNDO_ID >= 0 {
+            let s: usize = UNDO_ID as usize;
+            OBJ_V_OFF[s] = UNDO_V_OFF; OBJ_V_CNT[s] = UNDO_V_CNT;
+            OBJ_I_OFF[s] = UNDO_I_OFF; OBJ_I_CNT[s] = UNDO_I_CNT;
+            OBJ_TX[s] = UNDO_TX; OBJ_TY[s] = UNDO_TY; OBJ_TZ[s] = UNDO_TZ;
+            OBJ_SX[s] = UNDO_SX; OBJ_SY[s] = UNDO_SY; OBJ_SZ[s] = UNDO_SZ;
+            OBJ_RY[s] = UNDO_RY;
+            UNDO_VALID = false;
+            let _st: i64 = dom_text("status-msg", "Undo restored previous mesh state");
+        }
+    }
+    else if tag == 21 { WIRE_MODE = !WIRE_MODE; }
+    else if tag == 22 { CAM_ORTHO = !CAM_ORTHO; }
+    else if tag == 23 {
+        if SEL_ID >= 0 {
+            let s: usize = SEL_ID as usize;
+            CAM_TX = OBJ_TX[s]; CAM_TY = OBJ_TY[s]; CAM_TZ = OBJ_TZ[s];
+            CAM_DIST = 6.5;
+        } else {
+            CAM_TX = 0.0; CAM_TY = 0.6; CAM_TZ = 0.0; CAM_DIST = 9.5;
+        }
+    }
+    else if tag == 24 {
+        THEME_DAY = !THEME_DAY;
+        let _a: i64 = dom_attr("root", "data-theme", if THEME_DAY { "day" } else { "ocean" });
+    }
+    else if tag == 25 {
+        if SEL_ID >= 0 {
+            OBJ_ALIVE[SEL_ID as usize] = 0;
+            SEL_ID = -1;
+        }
+    }
+    else if tag == 30 { let _b: i64 = export_scene_obj(); }
+    else if tag == 31 { let _b: i64 = export_scene_stl(); }
+    let _u: i64 = refresh_ui();
+    0
+}
+
+pub fn on_slider(tag: i64) -> i64 ~ Foreign {
+    if tag == 100 { SUN_AZ = dom_val("in-saz"); return 0; }
+    if tag == 101 { SUN_EL = dom_val("in-sel"); return 0; }
+    if tag == 102 { EXPOSURE = dom_val("in-exp"); return 0; }
+    if SEL_ID < 0 { return 0; }
+    let s: usize = SEL_ID as usize;
+    if tag == 1 { OBJ_TX[s] = dom_val("in-tx"); }
+    else if tag == 2 { OBJ_TY[s] = dom_val("in-ty"); }
+    else if tag == 3 { OBJ_TZ[s] = dom_val("in-tz"); }
+    else if tag == 4 {
+        let v: f64 = dom_val("in-sc");
+        OBJ_SX[s] = v; OBJ_SY[s] = v; OBJ_SZ[s] = v;
+    }
+    else if tag == 5 { OBJ_RY[s] = dom_val("in-ry"); }
+    else if tag == 6 { OBJ_ROUGH[s] = dom_val("in-rough"); }
+    else if tag == 7 { OBJ_METAL[s] = dom_val("in-metal"); }
+    SCENE_DIRTY = true;
+    0
+}
+
+pub fn on_pointer(tag: i64) -> i64 ~ Foreign {
+    if tag == 1 {
+        DRAG_DOWN = true;
+        DRAG_MOVED = 0.0;
+    } else if tag == 2 {
+        if DRAG_DOWN {
+            let dx: f64 = dom_val("pointer.dx");
+            let dy: f64 = dom_val("pointer.dy");
+            DRAG_MOVED = DRAG_MOVED + dx.abs() + dy.abs();
+            let shift: f64 = dom_val("pointer.shift");
+            let btns: f64 = dom_val("pointer.buttons");
+            if shift > 0.5 || btns > 1.5 {
+                let pan: f64 = CAM_DIST * 0.0018;
+                CAM_TX = CAM_TX - cos(CAM_YAW) * dx * pan;
+                CAM_TZ = CAM_TZ + sin(CAM_YAW) * dx * pan;
+                CAM_TY = CAM_TY + dy * pan;
+            } else {
+                CAM_YAW = CAM_YAW - dx * 0.0065;
+                CAM_PITCH = CAM_PITCH + dy * 0.0065;
+                if CAM_PITCH > 1.48 { CAM_PITCH = 1.48; }
+                if CAM_PITCH < -1.35 { CAM_PITCH = -1.35; }
+            }
+        }
+    } else if tag == 3 {
+        if DRAG_DOWN && DRAG_MOVED < 4.0 {
+            let _p: i64 = pick_at_pointer(dom_val("pointer.x"), dom_val("pointer.y"));
+        }
+        DRAG_DOWN = false;
+    } else if tag == 4 {
+        let w: f64 = dom_val("wheel");
+        CAM_DIST = CAM_DIST * (if w > 0.0 { 1.09 } else { 0.91 });
+        if CAM_DIST < 1.5 { CAM_DIST = 1.5; }
+        if CAM_DIST > 42.0 { CAM_DIST = 42.0; }
+    }
+    0
+}
+
+pub fn on_key(_tag: i64) -> i64 ~ Foreign {
+    let k: i64 = dom_val("key") as i64;
+    if k == 70 { return on_action(23); }      // F focus
+    if k == 87 { return on_action(21); }      // W wireframe
+    if k == 79 { return on_action(22); }      // O ortho
+    if k == 71 { return on_action(24); }      // G theme
+    if k == 90 || k == 1090 { return on_action(20); } // Z / Ctrl+Z undo
+    if k == 127 || k == 8 { return on_action(25); }   // Delete / Backspace
+    0
+}
+
+fn wire_events() -> i64 ~ Foreign {
+    let _e1: i64 = dom_on("add-cube", "click", "on_action", 1);
+    let _e2: i64 = dom_on("add-sphere", "click", "on_action", 2);
+    let _e3: i64 = dom_on("add-cyl", "click", "on_action", 3);
+    let _e4: i64 = dom_on("add-cone", "click", "on_action", 4);
+    let _e5: i64 = dom_on("add-torus", "click", "on_action", 5);
+    let _e6: i64 = dom_on("add-terrain", "click", "on_action", 6);
+    let _e7: i64 = dom_on("add-lantern", "click", "on_action", 7);
+    let _e10: i64 = dom_on("mod-sub", "click", "on_action", 10);
+    let _e11: i64 = dom_on("mod-ext", "click", "on_action", 11);
+    let _e12: i64 = dom_on("mod-disp", "click", "on_action", 12);
+    let _e13: i64 = dom_on("mod-taper", "click", "on_action", 13);
+    let _e14: i64 = dom_on("mod-mir", "click", "on_action", 14);
+    let _e15: i64 = dom_on("mod-nrm", "click", "on_action", 15);
+    let _e20: i64 = dom_on("btn-undo", "click", "on_action", 20);
+    let _e21: i64 = dom_on("btn-wire", "click", "on_action", 21);
+    let _e22: i64 = dom_on("btn-ortho", "click", "on_action", 22);
+    let _e23: i64 = dom_on("btn-focus", "click", "on_action", 23);
+    let _e24: i64 = dom_on("btn-theme", "click", "on_action", 24);
+    let _e25: i64 = dom_on("btn-del", "click", "on_action", 25);
+    let _e30: i64 = dom_on("btn-exp-obj", "click", "on_action", 30);
+    let _e31: i64 = dom_on("btn-exp-stl", "click", "on_action", 31);
+    let _ef: i64 = dom_on("file-in", "change", "on_import_file", 1);
+
+    let _s1: i64 = dom_on("in-tx", "input", "on_slider", 1);
+    let _s2: i64 = dom_on("in-ty", "input", "on_slider", 2);
+    let _s3: i64 = dom_on("in-tz", "input", "on_slider", 3);
+    let _s4: i64 = dom_on("in-sc", "input", "on_slider", 4);
+    let _s5: i64 = dom_on("in-ry", "input", "on_slider", 5);
+    let _s6: i64 = dom_on("in-rough", "input", "on_slider", 6);
+    let _s7: i64 = dom_on("in-metal", "input", "on_slider", 7);
+    let _s8: i64 = dom_on("in-saz", "input", "on_slider", 100);
+    let _s9: i64 = dom_on("in-sel", "input", "on_slider", 101);
+    let _s10: i64 = dom_on("in-exp", "input", "on_slider", 102);
+
+    let _p1: i64 = dom_on("vp", "pointerdown", "on_pointer", 1);
+    let _p2: i64 = dom_on("window", "pointermove", "on_pointer", 2);
+    let _p3: i64 = dom_on("window", "pointerup", "on_pointer", 3);
+    let _p4: i64 = dom_on("vp", "wheel", "on_pointer", 4);
+    let _p5: i64 = dom_on("vp", "dragover", "on_pointer", 0);
+    let _p6: i64 = dom_on("vp", "drop", "on_import_file", 2);
+    let _pk: i64 = dom_on("window", "keydown", "on_key", 1);
+    0
+}
+
+fn main() ~ Console + Foreign {
+    let _st: i64 = dom_text("bld-style", build_style());
+    let _ui: i64 = dom_html("app", build_layout_html());
+    GL_CTX = gl_init("vp", 1280, 720);
+    let _sh: i64 = compile_shaders();
+    // Seed initial scene: InfiniteDiffusion terrain + brass torus + sculptural lantern
+    let _o0: i64 = add_terrain(0.0, -0.35, 0.0);
+    let _o1: i64 = add_lantern(-1.4, 1.35, 0.3);
+    let _o2: i64 = add_torus(1.4, 1.35, -0.3);
+    let _we: i64 = wire_events();
+    let _ru: i64 = refresh_ui();
+    let _rf: i64 = raf("on_frame");
+    println("superframe_viewport_wasm_ready ctx {}", GL_CTX);
+}

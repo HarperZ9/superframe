@@ -1,6 +1,6 @@
 {
   "name": "superframe",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "type": "module",
   "description": "One engine for every medium: describe a piece in words, render it from a seed as paint, type, line, material, sound and touch, and read it back as a study.",
@@ -18,6 +18,7 @@
     "test:py": "python -m pytest -q -p no:cacheprovider --import-mode=importlib packages library/open-archives",
     "test:games": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./games/low-water/tools/skipledger.mjs --test-reporter-destination=stdout \"games/low-water/game/engine/tests/*.test.mjs\" \"games/low-water/game/engine/combat/tests/*.test.mjs\" \"games/low-water/game/engine/light/tests/*.test.mjs\" \"games/low-water/game/engine/fx/tests/*.test.mjs\" \"games/low-water/game/engine/paint/tests/*.test.mjs\" \"games/low-water/tools/studio/tests/*.test.mjs\" \"games/low-water/tools/tests/*.test.mjs\" \"games/low-water/world/tests/weather.test.mjs\" \"games/low-water/world/tests/walk.test.mjs\" \"games/low-water/world/tests/coastal-civ.test.mjs\" \"games/low-water/world/tests/moral-settlement-civ.test.mjs\" \"games/low-water/world/tests/low-water-civ-inner-arena-n67.test.mjs\"",
     "test:rooms": "node --test \"packages/rooms/tests/*.test.mjs\"",
+    "studio": "node superframe/studio-viewport/serve.mjs",
     "make": "node superframe/cli/superframe.mjs make"
   },
   "author": "Zain Dana Harper",

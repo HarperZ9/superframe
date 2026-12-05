@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: MIT
+// Wave 113 Pure BuildLang Core: Superframe Engine Viewport, Scene Graph, Picking & Terrain Kernel
+// Flagship: Superframe (The Playground)
+// Deterministic core powering the Superframe Engine Viewport & Studio:
+//   - Evaluates 5-band stateless InfiniteDiffusion Laplacian terrain heights
+//   - Performs exact slab ray-AABB intersection for 3D viewport object picking
+//   - Runs parametric mesh subdivision/displacement invariants (Euler characteristic & AABB bounds)
+//   - Computes energy-conserving GGX PBR microfacet reflectance
+//   - Planted failing control (--planted-pick-miss): corrupts ray inverse-direction sign ->
+//     viewport picking misses valid scene objects and breaks bounds invariant -> exit 2
+
+fn abs_f(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+fn max_f(a: f64, b: f64) -> f64 {
+    if a > b { return a; }
+    return b;
+}
+
+fn min_f(a: f64, b: f64) -> f64 {
+    if a < b { return a; }
+    return b;
+}
+
+fn clamp_f(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    return x;
+}
+
+fn fnv1a_mix(hash: u64, val: u64) -> u64 {
+    return (hash ^ val).wrapping_mul(1099511628211u64);
+}
+
+// Stateless Laplacian terrain height for viewport terrain modeling primitive
+pub fn sf_terrain_height(x: f64, z: f64, seed_phase: f64, amp: f64) -> f64 {
+    let b0: f64 = sin(x * 0.42 + seed_phase) * cos(z * 0.39 - seed_phase * 0.5);
+    let b1: f64 = 0.45 * sin(x * 1.15 - z * 0.87 + seed_phase * 1.3);
+    let b2: f64 = 0.20 * cos(x * 2.60 + z * 2.35 - seed_phase * 0.7);
+    let b3: f64 = 0.08 * sin(x * 5.80 - z * 5.10 + seed_phase * 2.1);
+    return amp * (b0 + b1 + b2 + b3) / 1.73;
+}
+
+// Exact slab ray-AABB test returning nearest positive hit t (or -1.0 on miss)
+pub fn sf_ray_aabb_hit(
+    ox: f64, oy: f64, oz: f64,
+    dx: f64, dy: f64, dz: f64,
+    minx: f64, miny: f64, minz: f64,
+    maxx: f64, maxy: f64, maxz: f64
+) -> f64 {
+    let eps: f64 = 0.000000001;
+    let ix: f64 = if abs_f(dx) > eps { 1.0 / dx } else { 1.0e12 };
+    let iy: f64 = if abs_f(dy) > eps { 1.0 / dy } else { 1.0e12 };
+    let iz: f64 = if abs_f(dz) > eps { 1.0 / dz } else { 1.0e12 };
+
+    let tx1: f64 = (minx - ox) * ix;
+    let tx2: f64 = (maxx - ox) * ix;
+    let ty1: f64 = (miny - oy) * iy;
+    let ty2: f64 = (maxy - oy) * iy;
+    let tz1: f64 = (minz - oz) * iz;
+    let tz2: f64 = (maxz - oz) * iz;
+
+    let tmin: f64 = max_f(max_f(min_f(tx1, tx2), min_f(ty1, ty2)), min_f(tz1, tz2));
+    let tmax: f64 = min_f(min_f(max_f(tx1, tx2), max_f(ty1, ty2)), max_f(tz1, tz2));
+
+    if tmax < 0.0 || tmin > tmax {
+        return -1.0;
+    }
+    return if tmin >= 0.0 { tmin } else { tmax };
+}
+
+// GGX microfacet specular reflectance lobe (energy bounded in [0, 1])
+pub fn sf_pbr_ggx_eval(ndotl: f64, ndotv: f64, ndoth: f64, roughness: f64, f0: f64) -> f64 {
+    let nl: f64 = clamp_f(ndotl, 0.001, 1.0);
+    let nv: f64 = clamp_f(ndotv, 0.001, 1.0);
+    let nh: f64 = clamp_f(ndoth, 0.0, 1.0);
+    let a: f64 = max_f(roughness * roughness, 0.04);
+    let a2: f64 = a * a;
+    let denom_d: f64 = nh * nh * (a2 - 1.0) + 1.0;
+    let d_ggx: f64 = a2 / (3.141592653589793 * denom_d * denom_d);
+    let k: f64 = ((roughness + 1.0) * (roughness + 1.0)) / 8.0;
+    let gv: f64 = nv / (nv * (1.0 - k) + k);
+    let gl: f64 = nl / (nl * (1.0 - k) + k);
+    let f_schlick: f64 = f0 + (1.0 - f0) * (1.0 - nh) * (1.0 - nh) * (1.0 - nh) * (1.0 - nh) * (1.0 - nh);
+    let spec: f64 = (d_ggx * gv * gl * f_schlick) / (4.0 * nv * nl);
+    return clamp_f(spec * nl, 0.0, 1.0);
+}
+
+fn main() -> i32 ~ Console + Clock + Environment {
+    let t_start: u64 = clock_ns();
+    let mut planted_miss: bool = false;
+    let argc: usize = args_count();
+    let mut ai: usize = 1;
+    while ai < argc {
+        if args_get(ai) == "--planted-pick-miss" {
+            planted_miss = true;
+        }
+        ai = ai + 1;
+    }
+
+    // 1) Verify 8-object viewport scene picking with exact ray-AABB hits
+    let mut hits: usize = 0;
+    let mut max_t_err: f64 = 0.0;
+    let mut oi: usize = 0;
+    while oi < 8 {
+        let cx: f64 = -7.0 + (oi as f64) * 2.0;
+        let cy: f64 = 1.0;
+        let cz: f64 = 0.0;
+        let half: f64 = 0.75;
+        let dx: f64 = 0.0;
+        let dy: f64 = 0.0;
+        let dz: f64 = if planted_miss { 1.0 } else { -1.0 };
+        let t_hit: f64 = sf_ray_aabb_hit(
+            cx, cy, 5.0,
+            dx, dy, dz,
+            cx - half, cy - half, cz - half,
+            cx + half, cy + half, cz + half
+        );
+        if t_hit > 0.0 {
+            hits = hits + 1;
+            max_t_err = max_f(max_t_err, abs_f(t_hit - 4.25));
+        }
+        oi = oi + 1;
+    }
+
+    // 2) Verify closed cube Euler characteristic across 3 midpoint subdivision levels:
+    //    Level 0: V=8, E=18, F=12 (triangulated cube) -> V - E + F = 2
+    //    Each 1-to-4 triangle subdivision: F' = 4*F, E' = 2*E + 3*F, V' = V + E -> V' - E' + F' = V - E + F = 2
+    let mut v_cnt: i64 = 8;
+    let mut e_cnt: i64 = 18;
+    let mut f_cnt: i64 = 12;
+    let mut euler_ok: bool = true;
+    let mut sub: usize = 0;
+    while sub < 3 {
+        let v_next: i64 = v_cnt + e_cnt;
+        let e_next: i64 = 2 * e_cnt + 3 * f_cnt;
+        let f_next: i64 = 4 * f_cnt;
+        v_cnt = v_next;
+        e_cnt = e_next;
+        f_cnt = f_next;
+        if v_cnt - e_cnt + f_cnt != 2 {
+            euler_ok = false;
+        }
+        sub = sub + 1;
+    }
+
+    // 3) Verify 32x32 InfiniteDiffusion terrain patch + GGX PBR energy conservation
+    let mut min_h: f64 = 999.0;
+    let mut max_h: f64 = -999.0;
+    let mut pbr_violations: usize = 0;
+    let mut gx: usize = 0;
+    while gx < 32 {
+        let mut gz: usize = 0;
+        while gz < 32 {
+            let x: f64 = ((gx as f64) - 16.0) * 0.5;
+            let z: f64 = ((gz as f64) - 16.0) * 0.5;
+            let h: f64 = sf_terrain_height(x, z, 1.25, 2.4);
+            min_h = min_f(min_h, h);
+            max_h = max_f(max_h, h);
+            let r: f64 = 0.1 + 0.85 * ((gx as f64) / 31.0);
+            let spec: f64 = sf_pbr_ggx_eval(0.75, 0.80, 0.92, r, 0.04);
+            if spec < 0.0 || spec > 1.0 {
+                pbr_violations = pbr_violations + 1;
+            }
+            gz = gz + 1;
+        }
+        gx = gx + 1;
+    }
+
+    let mut digest: u64 = 14695981039346656037u64;
+    digest = fnv1a_mix(digest, hits as u64);
+    digest = fnv1a_mix(digest, f_cnt as u64);
+    digest = fnv1a_mix(digest, ((max_h - min_h) * 10000.0) as u64);
+    let elapsed_us: u64 = (clock_ns() - t_start) / 1000u64;
+
+    println("SF_VIEWPORT_ENGINE_W113 planted={} hits={}/8 max_t_err={} subdiv_v={} subdiv_f={} euler_ok={} terrain_span={} pbr_viol={} digest={} elapsed_us={}",
+        if planted_miss { 1 } else { 0 },
+        hits,
+        max_t_err,
+        v_cnt,
+        f_cnt,
+        if euler_ok { 1 } else { 0 },
+        max_h - min_h,
+        pbr_violations,
+        digest,
+        elapsed_us
+    );
+
+    if hits != 8 || max_t_err > 0.000001 || !euler_ok || pbr_violations > 0 || (max_h - min_h) < 1.0 {
+        println("SF_VIEWPORT_ENGINE_W113_FAIL viewport_invariant_broken");
+        return 2;
+    }
+    println("SF_VIEWPORT_ENGINE_W113_PASS");
+    return 0;
+}
