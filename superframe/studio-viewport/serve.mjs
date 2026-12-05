@@ -138,6 +138,45 @@ export function startStudio(port = 8743) {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/ecosystem/modules') {
+        const sfKernels = listBuildLangKernels();
+        const scanBld = (dir) => {
+          if (!existsSync(dir)) return [];
+          const out = [];
+          const walk = (d, depth) => {
+            if (depth > 3) return;
+            for (const ent of readdirSync(d, { withFileTypes: true })) {
+              const p = join(d, ent.name);
+              if (ent.isDirectory() && !ent.name.startsWith('.') && ent.name !== 'node_modules' && ent.name !== 'target') {
+                walk(p, depth + 1);
+              } else if (ent.isFile() && ent.name.endsWith('.bld')) {
+                out.push(ent.name);
+              }
+            }
+          };
+          walk(dir, 0);
+          return out.sort();
+        };
+        const buildlangMods = scanBld(resolve(REPO_ROOT, '..', '..', 'buildlang', 'suite'));
+        const flywheelMods = scanBld(resolve(REPO_ROOT, '..', 'flywheel', 'packages'));
+        const rawMods = scanBld('E:/wt/raw-rt9/bld');
+        res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({
+          ok: true,
+          superframe: sfKernels.length,
+          buildlang: buildlangMods.length,
+          flywheel: flywheelMods.length,
+          raw: rawMods.length,
+          total: sfKernels.length + buildlangMods.length + flywheelMods.length + rawMods.length,
+          sample: {
+            superframe: sfKernels.slice(0, 12).map((k) => k.name),
+            buildlang: buildlangMods.slice(0, 12),
+            flywheel: flywheelMods.slice(0, 12),
+            raw: rawMods.slice(0, 12),
+          },
+        }));
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/kernels') {
         res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({
           version: pkg.version,

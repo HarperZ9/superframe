@@ -19,6 +19,13 @@ static mut PROG_PBR: i64 = 0;
 static mut PROG_LINE: i64 = 0;
 static mut FRAME_NUM: i64 = 0;
 static mut SCENE_DIRTY: bool = true;
+static mut GRID_DIRTY: bool = true;
+static mut MESH_DIRTY: bool = true;
+static mut SHADE_MODE: i64 = 0;
+static mut CACHED_TOT_V: i64 = 0;
+static mut CACHED_TOT_T: i64 = 0;
+static mut DUMMY_V: Vec<f64> = Vec::new();
+static mut DUMMY_I: Vec<u32> = Vec::new();
 
 // Camera & environment
 static mut CAM_YAW: f64 = 0.68;
@@ -148,7 +155,11 @@ fn kind_name(k: i64) -> str {
     else if k == 5 { "Torus" }
     else if k == 6 { "Laplacian Terrain" }
     else if k == 7 { "Lathe Lantern" }
-    else { "Imported OBJ" }
+    else if k == 8 { "Ruined Wall + Rebar" }
+    else if k == 9 { "Penrose Crystal" }
+    else if k == 10 { "Phyllotaxis Spire" }
+    else if k == 11 { "Silicon Interposer" }
+    else { "Forma B-Rep / OBJ" }
 }
 
 // ============================================================================
@@ -271,7 +282,227 @@ fn register_object(
     OBJ_ALIVE.push(1);
     SEL_ID = id;
     SCENE_DIRTY = true;
+    MESH_DIRTY = true;
     id
+}
+
+fn push_box_local(cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, base_v: i64) -> i64 {
+    let _v0: i64 = push_vert(cx - hx, cy - hy, cz - hz);
+    let _v1: i64 = push_vert(cx + hx, cy - hy, cz - hz);
+    let _v2: i64 = push_vert(cx + hx, cy + hy, cz - hz);
+    let _v3: i64 = push_vert(cx - hx, cy + hy, cz - hz);
+    let _v4: i64 = push_vert(cx - hx, cy - hy, cz + hz);
+    let _v5: i64 = push_vert(cx + hx, cy - hy, cz + hz);
+    let _v6: i64 = push_vert(cx + hx, cy + hy, cz + hz);
+    let _v7: i64 = push_vert(cx - hx, cy + hy, cz + hz);
+    let b: i64 = base_v;
+    let _t0: i64 = push_tri(b+4, b+5, b+6); let _t1: i64 = push_tri(b+4, b+6, b+7);
+    let _t2: i64 = push_tri(b+1, b+0, b+3); let _t3: i64 = push_tri(b+1, b+3, b+2);
+    let _t4: i64 = push_tri(b+3, b+7, b+6); let _t5: i64 = push_tri(b+3, b+6, b+2);
+    let _t6: i64 = push_tri(b+0, b+1, b+5); let _t7: i64 = push_tri(b+0, b+5, b+4);
+    let _t8: i64 = push_tri(b+5, b+1, b+2); let _t9: i64 = push_tri(b+5, b+2, b+6);
+    let _t10: i64 = push_tri(b+0, b+4, b+7); let _t11: i64 = push_tri(b+0, b+7, b+3);
+    base_v + 8
+}
+
+fn add_ruined_wall(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let mut bv: i64 = 0;
+    let mut gx: i64 = 0;
+    while gx < 10 {
+        let mut gy: i64 = 0;
+        while gy < 6 {
+            let fx: f64 = ((gx as f64) - 4.5) * 0.44;
+            let fy: f64 = (gy as f64) * 0.36 + 0.18;
+            let dx: f64 = fx - 0.15;
+            let dy: f64 = fy - 1.45;
+            let r2: f64 = dx * dx + dy * dy;
+            let top_edge: f64 = 1.95 + 0.32 * sin(fx * 2.1);
+            if r2 > 0.62 && fy < top_edge {
+                let jitter: f64 = 0.03 * sin((gx * 7 + gy * 13) as f64);
+                bv = push_box_local(fx + jitter, fy, jitter * 0.5, 0.21, 0.175, 0.22, bv);
+            }
+            gy = gy + 1;
+        }
+        gx = gx + 1;
+    }
+    let mut r: i64 = 0;
+    while r < 4 {
+        let ry: f64 = 0.95 + (r as f64) * 0.26;
+        bv = push_box_local(0.15, ry, 0.0, 0.92, 0.025, 0.025, bv);
+        r = r + 1;
+    }
+    let mut rb: i64 = 0;
+    while rb < 8 {
+        let rx: f64 = -1.6 + (rb as f64) * 0.46;
+        let rz: f64 = 0.36 + 0.22 * sin((rb * 3) as f64);
+        let rs: f64 = 0.08 + 0.04 * cos((rb * 5) as f64);
+        bv = push_box_local(rx, rs, rz, rs * 1.4, rs, rs * 1.1, bv);
+        rb = rb + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(8, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.68, 0.66, 0.62, 0.84, 0.08)
+}
+
+fn add_penrose_crystal(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let n: i64 = 20;
+    let span: f64 = 2.6;
+    let mut r: i64 = 0;
+    while r <= n {
+        let mut c: i64 = 0;
+        while c <= n {
+            let x: f64 = ((c as f64) / (n as f64) - 0.5) * span;
+            let z: f64 = ((r as f64) / (n as f64) - 0.5) * span;
+            let mut sum: f64 = 0.0;
+            let mut k: i64 = 0;
+            while k < 5 {
+                let ang: f64 = (k as f64) * 1.2566370614359172;
+                let proj: f64 = (x * cos(ang) + z * sin(ang)) * 3.8;
+                sum = sum + cos(proj);
+                k = k + 1;
+            }
+            let rad: f64 = sqrt(x * x + z * z);
+            let env: f64 = if rad < 1.35 { 1.0 - (rad / 1.35) * (rad / 1.35) } else { 0.0 };
+            let y: f64 = (sum * 0.14 + 0.35) * env;
+            let _v: i64 = push_vert(x, y, z);
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    let stride: i64 = n + 1;
+    r = 0;
+    while r < n {
+        let mut c: i64 = 0;
+        while c < n {
+            let i0: i64 = r * stride + c;
+            let i1: i64 = i0 + 1;
+            let i2: i64 = i0 + stride;
+            let i3: i64 = i2 + 1;
+            let _t0: i64 = push_tri(i0, i2, i1);
+            let _t1: i64 = push_tri(i1, i2, i3);
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(9, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.32, 0.64, 0.78, 0.22, 0.65)
+}
+
+fn add_phyllotaxis_spire(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let mut bv: i64 = 0;
+    let golden: f64 = 2.399963229728653;
+    let mut k: i64 = 1;
+    while k <= 36 {
+        let fk: f64 = k as f64;
+        let ang: f64 = fk * golden;
+        let rad: f64 = 0.22 * sqrt(fk);
+        let px: f64 = rad * cos(ang);
+        let pz: f64 = rad * sin(ang);
+        let py: f64 = fk * 0.065;
+        let sz: f64 = 0.14 - fk * 0.002;
+        bv = push_box_local(px, py, pz, sz, sz * 0.65, sz, bv);
+        k = k + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(10, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.86, 0.62, 0.26, 0.28, 0.74)
+}
+
+fn add_silicon_wafer(tx: f64, ty: f64, tz: f64) -> i64 {
+    let v_off: i64 = POOL_PX.len() as i64;
+    let i_off: i64 = POOL_I0.len() as i64;
+    let mut bv: i64 = 0;
+    bv = push_box_local(0.0, 0.06, 0.0, 1.35, 0.06, 1.35, bv);
+    bv = push_box_local(0.0, 0.18, 0.0, 0.48, 0.09, 0.48, bv);
+    let mut i: i64 = 0;
+    while i < 4 {
+        let sx: f64 = if (i % 2) == 0 { -0.78 } else { 0.78 };
+        let sz: f64 = if i < 2 { -0.78 } else { 0.78 };
+        bv = push_box_local(sx, 0.16, sz, 0.34, 0.07, 0.34, bv);
+        i = i + 1;
+    }
+    let v_cnt: i64 = (POOL_PX.len() as i64) - v_off;
+    let i_cnt: i64 = (POOL_I0.len() as i64) - i_off;
+    register_object(11, v_off, v_cnt, i_off, i_cnt, tx, ty, tz, 0.22, 0.38, 0.56, 0.18, 0.88)
+}
+
+fn mod_lod_decimate(id: i64) -> i64 {
+    if id < 0 { return 0; }
+    let idx: usize = id as usize;
+    let old_vo: i64 = OBJ_V_OFF[idx];
+    let old_vc: i64 = OBJ_V_CNT[idx];
+    let old_io: i64 = OBJ_I_OFF[idx];
+    let old_ic: i64 = OBJ_I_CNT[idx];
+    if old_ic <= 8 { return 0; }
+    let _su: i64 = save_undo(id);
+    let new_vo: i64 = POOL_PX.len() as i64;
+    let new_io: i64 = POOL_I0.len() as i64;
+    let step: f64 = 0.22;
+    let mut k: i64 = 0;
+    while k < old_vc {
+        let s: usize = (old_vo + k) as usize;
+        let qx: f64 = round(POOL_PX[s] / step) * step;
+        let qy: f64 = round(POOL_PY[s] / step) * step;
+        let qz: f64 = round(POOL_PZ[s] / step) * step;
+        let _v: i64 = push_vert(qx, qy, qz);
+        k = k + 1;
+    }
+    let mut t: i64 = 0;
+    while t < old_ic {
+        let ts: usize = (old_io + t) as usize;
+        let a: i64 = POOL_I0[ts];
+        let b: i64 = POOL_I1[ts];
+        let c: i64 = POOL_I2[ts];
+        let ia: usize = (new_vo + a) as usize;
+        let ib: usize = (new_vo + b) as usize;
+        let ic: usize = (new_vo + c) as usize;
+        let ux: f64 = POOL_PX[ib] - POOL_PX[ia];
+        let uy: f64 = POOL_PY[ib] - POOL_PY[ia];
+        let uz: f64 = POOL_PZ[ib] - POOL_PZ[ia];
+        let vx: f64 = POOL_PX[ic] - POOL_PX[ia];
+        let vy: f64 = POOL_PY[ic] - POOL_PY[ia];
+        let vz: f64 = POOL_PZ[ic] - POOL_PZ[ia];
+        let nx: f64 = uy * vz - uz * vy;
+        let ny: f64 = uz * vx - ux * vz;
+        let nz: f64 = ux * vy - uy * vx;
+        if (nx * nx + ny * ny + nz * nz) > 1.0e-7 {
+            let _tr: i64 = push_tri(a, b, c);
+        }
+        t = t + 1;
+    }
+    let new_vc: i64 = (POOL_PX.len() as i64) - new_vo;
+    let new_ic: i64 = (POOL_I0.len() as i64) - new_io;
+    if new_ic > 0 {
+        OBJ_V_OFF[idx] = new_vo;
+        OBJ_V_CNT[idx] = new_vc;
+        OBJ_I_OFF[idx] = new_io;
+        OBJ_I_CNT[idx] = new_ic;
+        let _rn: i64 = recompute_normals_range(new_vo, new_vc, new_io, new_ic);
+    }
+    SCENE_DIRTY = true;
+    MESH_DIRTY = true;
+    1
+}
+
+fn apply_pigment_preset(id: i64, preset: i64) -> i64 {
+    if id < 0 { return 0; }
+    let s: usize = id as usize;
+    if preset == 1 { OBJ_CR[s] = 0.14; OBJ_CG[s] = 0.34; OBJ_CB[s] = 0.68; OBJ_ROUGH[s] = 0.42; OBJ_METAL[s] = 0.08; }
+    else if preset == 2 { OBJ_CR[s] = 0.74; OBJ_CG[s] = 0.41; OBJ_CB[s] = 0.16; OBJ_ROUGH[s] = 0.58; OBJ_METAL[s] = 0.05; }
+    else if preset == 3 { OBJ_CR[s] = 0.24; OBJ_CG[s] = 0.62; OBJ_CB[s] = 0.52; OBJ_ROUGH[s] = 0.38; OBJ_METAL[s] = 0.45; }
+    else if preset == 4 { OBJ_CR[s] = 0.80; OBJ_CG[s] = 0.77; OBJ_CB[s] = 0.70; OBJ_ROUGH[s] = 0.82; OBJ_METAL[s] = 0.02; }
+    else if preset == 5 { OBJ_CR[s] = 0.68; OBJ_CG[s] = 0.72; OBJ_CB[s] = 0.78; OBJ_ROUGH[s] = 0.22; OBJ_METAL[s] = 0.92; }
+    else { OBJ_CR[s] = 0.86; OBJ_CG[s] = 0.68; OBJ_CB[s] = 0.32; OBJ_ROUGH[s] = 0.26; OBJ_METAL[s] = 0.88; }
+    SCENE_DIRTY = true;
+    MESH_DIRTY = true;
+    1
 }
 
 fn add_cube(tx: f64, ty: f64, tz: f64) -> i64 {
@@ -1189,7 +1420,7 @@ fn compile_shaders() -> i64 ~ Foreign {
     PROG_SKY = gl_prog(GL_CTX, sky_vs, sky_fs);
 
     let pbr_vs: str = "#version 300 es\nlayout(location=0) in vec3 aPos;layout(location=1) in vec3 aNrm;layout(location=2) in vec3 aCol;layout(location=3) in vec3 aMat;uniform vec4 uMvp0;uniform vec4 uMvp1;uniform vec4 uMvp2;uniform vec4 uMvp3;out vec3 vPos;out vec3 vNrm;out vec3 vCol;out vec3 vMat;void main(){vPos=aPos;vNrm=aNrm;vCol=aCol;vMat=aMat;vec4 p=vec4(aPos,1.0);gl_Position=vec4(dot(uMvp0,p),dot(uMvp1,p),dot(uMvp2,p),dot(uMvp3,p));}";
-    let pbr_fs: str = "#version 300 es\nprecision highp float;in vec3 vPos;in vec3 vNrm;in vec3 vCol;in vec3 vMat;uniform vec4 uEye;uniform vec4 uSun;uniform vec4 uBg;out vec4 o;const float PI=3.14159265;void main(){vec3 N=normalize(vNrm);vec3 V=normalize(uEye.xyz-vPos);vec3 L=normalize(uSun.xyz);vec3 H=normalize(V+L);float rough=clamp(vMat.x,0.06,1.0);float metal=clamp(vMat.y,0.0,1.0);float sel=vMat.z;vec3 F0=mix(vec3(0.04),vCol,metal);float NdotV=max(dot(N,V),0.001);float NdotL=max(dot(N,L),0.0);float NdotH=max(dot(N,H),0.0);float HdotV=max(dot(H,V),0.0);float a=rough*rough;float a2=a*a;float d=(NdotH*NdotH*(a2-1.0)+1.0);float D=a2/(PI*d*d+1e-5);float k=(rough+1.0)*(rough+1.0)*0.125;float G=(NdotV/(NdotV*(1.0-k)+k))*(NdotL/(NdotL*(1.0-k)+k));vec3 F=F0+(1.0-F0)*pow(1.0-HdotV,5.0);vec3 spec=(D*G*F)/(4.0*NdotV*NdotL+1e-4);vec3 kD=(1.0-F)*(1.0-metal);vec3 sunCol=vec3(1.15,1.04,0.90)*uSun.w;vec3 skyAmb=mix(vec3(0.07,0.11,0.16),vec3(0.36,0.44,0.54),N.y*0.5+0.5);vec3 col=(kD*vCol/PI+spec)*sunCol*NdotL+skyAmb*vCol*(1.0-metal*0.55);float rim=pow(1.0-NdotV,3.0);col+=vec3(0.95,0.68,0.28)*rim*sel*0.55;float dist=length(uEye.xyz-vPos);float fog=1.0-exp(-dist*0.018);col=mix(col,uBg.rgb,clamp(fog,0.0,0.65));col=col/(col+vec3(1.0));col=pow(max(col,vec3(0.0)),vec3(1.0/2.2));o=vec4(col,1.0);}";
+    let pbr_fs: str = "#version 300 es\nprecision highp float;in vec3 vPos;in vec3 vNrm;in vec3 vCol;in vec3 vMat;uniform vec4 uEye;uniform vec4 uSun;uniform vec4 uBg;uniform int uShadeMode;out vec4 o;const float PI=3.14159265;void main(){vec3 N=normalize(vNrm);vec3 V=normalize(uEye.xyz-vPos);vec3 L=normalize(uSun.xyz);vec3 H=normalize(V+L);float rough=clamp(vMat.x,0.06,1.0);float metal=clamp(vMat.y,0.0,1.0);float sel=vMat.z;if(uShadeMode==2){vec3 nc=N*0.5+0.5;o=vec4(nc,1.0);return;}if(uShadeMode==1){float ndv=max(dot(N,V),0.0);float ndl=dot(N,L)*0.5+0.5;vec3 clay=mix(vec3(0.26,0.22,0.20),vec3(0.86,0.80,0.74),ndl)*pow(ndv,0.35)+vec3(0.95,0.68,0.28)*pow(1.0-ndv,3.0)*sel*0.6;o=vec4(clay,1.0);return;}vec3 F0=mix(vec3(0.04),vCol,metal);float NdotV=max(dot(N,V),0.001);float NdotL=max(dot(N,L),0.0);float NdotH=max(dot(N,H),0.0);float HdotV=max(dot(H,V),0.0);float a=rough*rough;float a2=a*a;float d=(NdotH*NdotH*(a2-1.0)+1.0);float D=a2/(PI*d*d+1e-5);float k=(rough+1.0)*(rough+1.0)*0.125;float G=(NdotV/(NdotV*(1.0-k)+k))*(NdotL/(NdotL*(1.0-k)+k));vec3 F=F0+(1.0-F0)*pow(1.0-HdotV,5.0);vec3 spec=(D*G*F)/(4.0*NdotV*NdotL+1e-4);vec3 kD=(1.0-F)*(1.0-metal);vec3 sunCol=vec3(1.15,1.04,0.90)*uSun.w;vec3 skyAmb=mix(vec3(0.07,0.11,0.16),vec3(0.36,0.44,0.54),N.y*0.5+0.5);vec3 baseCol=vCol;if(uShadeMode==3){float stroke=sin(vPos.x*26.0+vPos.z*18.0)*0.06+cos(vPos.y*34.0)*0.04;baseCol=clamp(pow(vCol,vec3(1.18))+vec3(stroke,stroke*0.7,-stroke*0.4),0.0,1.0);}vec3 col=(kD*baseCol/PI+spec)*sunCol*NdotL+skyAmb*baseCol*(1.0-metal*0.55);if(uShadeMode==4){float luma=dot(col,vec3(0.299,0.587,0.114));col+=vec3(0.92,0.34,0.14)*max(luma-0.65,0.0)*0.85;}float rim=pow(1.0-NdotV,3.0);col+=vec3(0.95,0.68,0.28)*rim*sel*0.55;float dist=length(uEye.xyz-vPos);float fog=1.0-exp(-dist*0.018);col=mix(col,uBg.rgb,clamp(fog,0.0,0.65));col=col/(col+vec3(1.0));col=pow(max(col,vec3(0.0)),vec3(1.0/2.2));o=vec4(col,1.0);}";
     PROG_PBR = gl_prog(GL_CTX, pbr_vs, pbr_fs);
 
     let line_vs: str = "#version 300 es\nlayout(location=0) in vec3 aPos;layout(location=1) in vec3 aCol;uniform vec4 uMvp0;uniform vec4 uMvp1;uniform vec4 uMvp2;uniform vec4 uMvp3;out vec3 vCol;void main(){vCol=aCol;vec4 p=vec4(aPos,1.0);gl_Position=vec4(dot(uMvp0,p),dot(uMvp1,p),dot(uMvp2,p),dot(uMvp3,p));}";
@@ -1238,99 +1469,113 @@ pub fn on_frame(_t_ms: f64) -> i64 ~ Foreign {
     let _ss: i64 = gl_u4f(GL_CTX, PROG_SKY, "uSun", sx, sy, sz, EXPOSURE);
     let _sq: i64 = gl_quad(GL_CTX, PROG_SKY, 0);
 
-    // Ground grid & XYZ axis lines
+    // Ground grid & XYZ axis lines (dirty-tracked GPU VBO cache)
     let _lm: i64 = upload_mvp(PROG_LINE, aspect);
-    let lverts: Vec<f64> = Vec::new();
-    let lidx: Vec<u32> = Vec::new();
-    let gr: f64 = if THEME_DAY { 0.72 } else { 0.16 };
-    let gg: f64 = if THEME_DAY { 0.70 } else { 0.24 };
-    let gb: f64 = if THEME_DAY { 0.65 } else { 0.32 };
-    let mut g: i64 = -8;
-    while g <= 8 {
-        if g != 0 {
-            let fg: f64 = g as f64;
-            let _l1: i64 = push_line(lverts, lidx, fg, 0.0, -8.0, fg, 0.0, 8.0, gr, gg, gb);
-            let _l2: i64 = push_line(lverts, lidx, -8.0, 0.0, fg, 8.0, 0.0, fg, gr, gg, gb);
+    if GRID_DIRTY {
+        let lverts: Vec<f64> = Vec::new();
+        let lidx: Vec<u32> = Vec::new();
+        let gr: f64 = if THEME_DAY { 0.72 } else { 0.16 };
+        let gg: f64 = if THEME_DAY { 0.70 } else { 0.24 };
+        let gb: f64 = if THEME_DAY { 0.65 } else { 0.32 };
+        let mut g: i64 = -8;
+        while g <= 8 {
+            if g != 0 {
+                let fg: f64 = g as f64;
+                let _l1: i64 = push_line(lverts, lidx, fg, 0.0, -8.0, fg, 0.0, 8.0, gr, gg, gb);
+                let _l2: i64 = push_line(lverts, lidx, -8.0, 0.0, fg, 8.0, 0.0, fg, gr, gg, gb);
+            }
+            g = g + 1;
         }
-        g = g + 1;
+        let _ax: i64 = push_line(lverts, lidx, -8.0, 0.002, 0.0, 8.0, 0.002, 0.0, 0.85, 0.28, 0.24);
+        let _ay: i64 = push_line(lverts, lidx, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.28, 0.78, 0.38);
+        let _az: i64 = push_line(lverts, lidx, 0.0, 0.002, -8.0, 0.0, 0.002, 8.0, 0.28, 0.56, 0.90);
+        let _gd: i64 = gl_mesh(GL_CTX, PROG_LINE, 0, lverts, lidx, 8, 1);
+        GRID_DIRTY = false;
+    } else {
+        let _gd2: i64 = gl_mesh(GL_CTX, PROG_LINE, 0, DUMMY_V, DUMMY_I, 8, 101);
     }
-    let _ax: i64 = push_line(lverts, lidx, -8.0, 0.002, 0.0, 8.0, 0.002, 0.0, 0.85, 0.28, 0.24);
-    let _ay: i64 = push_line(lverts, lidx, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.28, 0.78, 0.38);
-    let _az: i64 = push_line(lverts, lidx, 0.0, 0.002, -8.0, 0.0, 0.002, 8.0, 0.28, 0.56, 0.90);
-    let _gd: i64 = gl_mesh(GL_CTX, PROG_LINE, 0, lverts, lidx, 8, 1);
 
-    // Scene meshes (Cook-Torrance GGX PBR)
+    // Scene meshes (UE6-style dirty-tracked GPU VBO cache)
     let _pm: i64 = upload_mvp(PROG_PBR, aspect);
     let _pe: i64 = gl_u4f(GL_CTX, PROG_PBR, "uEye", cam_eye_x(), cam_eye_y(), cam_eye_z(), 1.0);
     let _ps: i64 = gl_u4f(GL_CTX, PROG_PBR, "uSun", sx, sy, sz, EXPOSURE);
     let _pb: i64 = gl_u4f(GL_CTX, PROG_PBR, "uBg", bg_r, bg_g, bg_b, day_f);
+    let _sm: i64 = gl_u1i(GL_CTX, PROG_PBR, "uShadeMode", SHADE_MODE);
 
-    let mverts: Vec<f64> = Vec::new();
-    let midx: Vec<u32> = Vec::new();
-    let n_obj: i64 = OBJ_KIND.len() as i64;
-    let mut oid: i64 = 0;
-    let mut v_base: u32 = 0_u32;
-    let mut tot_v: i64 = 0;
-    let mut tot_t: i64 = 0;
-    while oid < n_obj {
-        let idx: usize = oid as usize;
-        if OBJ_ALIVE[idx] != 0 {
-            let vo: i64 = OBJ_V_OFF[idx];
-            let vc: i64 = OBJ_V_CNT[idx];
-            let io: i64 = OBJ_I_OFF[idx];
-            let ic: i64 = OBJ_I_CNT[idx];
-            let ca: f64 = cos(OBJ_RY[idx]);
-            let sa: f64 = sin(OBJ_RY[idx]);
-            let sel_f: f64 = if oid == SEL_ID { 1.0 } else { 0.0 };
-            let cr: f64 = OBJ_CR[idx];
-            let cg: f64 = OBJ_CG[idx];
-            let cb: f64 = OBJ_CB[idx];
-            let rg: f64 = OBJ_ROUGH[idx];
-            let mt: f64 = OBJ_METAL[idx];
-            let mut k: i64 = 0;
-            while k < vc {
-                let vi: usize = (vo + k) as usize;
-                let lx: f64 = POOL_PX[vi] * OBJ_SX[idx];
-                let ly: f64 = POOL_PY[vi] * OBJ_SY[idx];
-                let lz: f64 = POOL_PZ[vi] * OBJ_SZ[idx];
-                let wx: f64 = lx * ca - lz * sa + OBJ_TX[idx];
-                let wy: f64 = ly + OBJ_TY[idx];
-                let wz: f64 = lx * sa + lz * ca + OBJ_TZ[idx];
-                let nx: f64 = POOL_NX[vi] * ca - POOL_NZ[vi] * sa;
-                let ny: f64 = POOL_NY[vi];
-                let nz: f64 = POOL_NX[vi] * sa + POOL_NZ[vi] * ca;
-                mverts.push(wx); mverts.push(wy); mverts.push(wz);
-                mverts.push(nx); mverts.push(ny); mverts.push(nz);
-                mverts.push(cr); mverts.push(cg); mverts.push(cb);
-                mverts.push(rg); mverts.push(mt); mverts.push(sel_f);
-                k = k + 1;
-            }
-            let mut t: i64 = 0;
-            while t < ic {
-                let ti: usize = (io + t) as usize;
-                let a: u32 = v_base + (POOL_I0[ti] as u32);
-                let b: u32 = v_base + (POOL_I1[ti] as u32);
-                let c: u32 = v_base + (POOL_I2[ti] as u32);
-                if WIRE_MODE {
-                    midx.push(a); midx.push(b);
-                    midx.push(b); midx.push(c);
-                    midx.push(c); midx.push(a);
-                } else {
-                    midx.push(a); midx.push(b); midx.push(c);
-                }
-                t = t + 1;
-            }
-            v_base = v_base + (vc as u32);
-            tot_v = tot_v + vc;
-            tot_t = tot_t + ic;
-        }
-        oid = oid + 1;
-    }
     let draw_mode: i64 = if WIRE_MODE { 1 } else { 0 };
-    let _md: i64 = gl_mesh(GL_CTX, PROG_PBR, 0, mverts, midx, 12, draw_mode);
+    if MESH_DIRTY {
+        let mverts: Vec<f64> = Vec::new();
+        let midx: Vec<u32> = Vec::new();
+        let n_obj: i64 = OBJ_KIND.len() as i64;
+        let mut oid: i64 = 0;
+        let mut v_base: u32 = 0_u32;
+        let mut tot_v: i64 = 0;
+        let mut tot_t: i64 = 0;
+        while oid < n_obj {
+            let idx: usize = oid as usize;
+            if OBJ_ALIVE[idx] != 0 {
+                let vo: i64 = OBJ_V_OFF[idx];
+                let vc: i64 = OBJ_V_CNT[idx];
+                let io: i64 = OBJ_I_OFF[idx];
+                let ic: i64 = OBJ_I_CNT[idx];
+                let ca: f64 = cos(OBJ_RY[idx]);
+                let sa: f64 = sin(OBJ_RY[idx]);
+                let sel_f: f64 = if oid == SEL_ID { 1.0 } else { 0.0 };
+                let cr: f64 = OBJ_CR[idx];
+                let cg: f64 = OBJ_CG[idx];
+                let cb: f64 = OBJ_CB[idx];
+                let rg: f64 = OBJ_ROUGH[idx];
+                let mt: f64 = OBJ_METAL[idx];
+                let mut k: i64 = 0;
+                while k < vc {
+                    let vi: usize = (vo + k) as usize;
+                    let lx: f64 = POOL_PX[vi] * OBJ_SX[idx];
+                    let ly: f64 = POOL_PY[vi] * OBJ_SY[idx];
+                    let lz: f64 = POOL_PZ[vi] * OBJ_SZ[idx];
+                    let wx: f64 = lx * ca - lz * sa + OBJ_TX[idx];
+                    let wy: f64 = ly + OBJ_TY[idx];
+                    let wz: f64 = lx * sa + lz * ca + OBJ_TZ[idx];
+                    let nx: f64 = POOL_NX[vi] * ca - POOL_NZ[vi] * sa;
+                    let ny: f64 = POOL_NY[vi];
+                    let nz: f64 = POOL_NX[vi] * sa + POOL_NZ[vi] * ca;
+                    mverts.push(wx); mverts.push(wy); mverts.push(wz);
+                    mverts.push(nx); mverts.push(ny); mverts.push(nz);
+                    mverts.push(cr); mverts.push(cg); mverts.push(cb);
+                    mverts.push(rg); mverts.push(mt); mverts.push(sel_f);
+                    k = k + 1;
+                }
+                let mut t: i64 = 0;
+                while t < ic {
+                    let ti: usize = (io + t) as usize;
+                    let a: u32 = v_base + (POOL_I0[ti] as u32);
+                    let b: u32 = v_base + (POOL_I1[ti] as u32);
+                    let c: u32 = v_base + (POOL_I2[ti] as u32);
+                    if WIRE_MODE {
+                        midx.push(a); midx.push(b);
+                        midx.push(b); midx.push(c);
+                        midx.push(c); midx.push(a);
+                    } else {
+                        midx.push(a); midx.push(b); midx.push(c);
+                    }
+                    t = t + 1;
+                }
+                v_base = v_base + (vc as u32);
+                tot_v = tot_v + vc;
+                tot_t = tot_t + ic;
+            }
+            oid = oid + 1;
+        }
+        CACHED_TOT_V = tot_v;
+        CACHED_TOT_T = tot_t;
+        let _md: i64 = gl_mesh(GL_CTX, PROG_PBR, 0, mverts, midx, 12, draw_mode);
+        MESH_DIRTY = false;
+    } else {
+        let _md2: i64 = gl_mesh(GL_CTX, PROG_PBR, 0, DUMMY_V, DUMMY_I, 12, draw_mode + 100);
+    }
 
-    if SCENE_DIRTY || (FRAME_NUM % 30) == 0 {
-        let _ht: i64 = dom_text("hud-stats", fmt_i64(tot_v) + " verts  " + fmt_i64(tot_t) + " tris  frame " + fmt_i64(FRAME_NUM));
+    if SCENE_DIRTY || (FRAME_NUM % 60) == 0 {
+        let mode_lbl: str = if SHADE_MODE == 1 { "Clay" } else if SHADE_MODE == 2 { "Normals" } else if SHADE_MODE == 3 { "Impasto" } else if SHADE_MODE == 4 { "Halation" } else { "GGX PBR" };
+        let _ht: i64 = dom_text("hud-stats", fmt_i64(CACHED_TOT_V) + " verts  " + fmt_i64(CACHED_TOT_T) + " tris  " + mode_lbl + "  GPU cached");
         SCENE_DIRTY = false;
     }
     0
@@ -1375,38 +1620,51 @@ fn build_style() -> str {
 fn build_layout_html() -> str {
     "<div class='shell'>" +
     "<header class='top'>" +
-      "<div class='brand'>Superframe Studio Viewport (BuildLang WebAssembly)</div>" +
+      "<div class='brand'>Superframe Superstack Viewport (BuildLang WASM)</div>" +
       "<div class='bar'>" +
-        "<button id='btn-undo'>Undo</button>" +
-        "<button id='btn-wire'>Wireframe</button>" +
+        "<button id='sh-pbr'>PBR</button>" +
+        "<button id='sh-clay'>Clay</button>" +
+        "<button id='sh-nrm'>Normals</button>" +
+        "<button id='sh-imp'>Impasto</button>" +
+        "<button id='sh-hal'>Halation</button>" +
+        "<button id='btn-wire'>Wire</button>" +
         "<button id='btn-ortho'>Ortho</button>" +
         "<button id='btn-focus'>Focus</button>" +
+        "<button id='btn-undo'>Undo</button>" +
         "<button id='btn-theme'>Day Ground</button>" +
         "<label style='border:1px solid rgba(236,229,214,0.26);padding:4px 8px;font-size:12px;cursor:pointer'>Import OBJ<input id='file-in' type='file' accept='.obj' style='display:none'></label>" +
-        "<button id='btn-exp-obj'>Export OBJ</button>" +
-        "<button id='btn-exp-stl'>Export STL</button>" +
+        "<button id='btn-exp-obj'>OBJ</button>" +
+        "<button id='btn-exp-stl'>STL</button>" +
       "</div>" +
     "</header>" +
     "<div class='main'>" +
       "<aside class='pane'>" +
-        "<h3>Add Primitive</h3>" +
+        "<h3>Craft & Corpus Generators</h3>" +
         "<div class='grid2'>" +
+          "<button id='add-wall'>Ruined Wall</button>" +
+          "<button id='add-penrose'>Penrose</button>" +
+          "<button id='add-phyl'>Phyllotaxis</button>" +
+          "<button id='add-wafer'>Silicon Die</button>" +
+          "<button id='add-terrain'>Terrain</button>" +
+          "<button id='add-lantern'>Lantern</button>" +
           "<button id='add-cube'>Cube</button>" +
           "<button id='add-sphere'>UV Sphere</button>" +
           "<button id='add-cyl'>Cylinder</button>" +
           "<button id='add-cone'>Cone</button>" +
           "<button id='add-torus'>Torus</button>" +
-          "<button id='add-terrain'>Terrain</button>" +
-          "<button id='add-lantern'>Lantern</button>" +
           "<button id='btn-del'>Delete</button>" +
         "</div>" +
-        "<h3>Modeling Modifiers</h3>" +
+        "<h3>Forma B-Rep CAD Pipe</h3>" +
+        "<input id='in-forma-pipe' type='text' value='box(4,4,2) | bevel(top_rim, 0.25) | shell(0.3)' style='width:100%;padding:5px;margin-bottom:5px;background:transparent;color:inherit;border:1px solid rgba(236,229,214,0.26);font:11.5px ui-monospace,Consolas,monospace'>" +
+        "<button id='btn-forma-run' style='width:100%'>Compile Forma B-Rep into Scene</button>" +
+        "<h3>Modeling & LOD Bake</h3>" +
         "<div class='grid2'>" +
           "<button id='mod-sub'>Subdivide 1:4</button>" +
           "<button id='mod-ext'>Extrude Top</button>" +
           "<button id='mod-disp'>Displace</button>" +
           "<button id='mod-taper'>Taper + Twist</button>" +
           "<button id='mod-mir'>Mirror X</button>" +
+          "<button id='mod-lod'>LOD Bake</button>" +
           "<button id='mod-nrm'>Smooth Nrm</button>" +
         "</div>" +
         "<h3>Scene Outliner</h3>" +
@@ -1424,13 +1682,23 @@ fn build_layout_html() -> str {
         "<div class='row'><span>Pos Z</span><input id='in-tz' type='range' min='-6' max='6' step='0.1' value='0'></div>" +
         "<div class='row'><span>Scale</span><input id='in-sc' type='range' min='0.2' max='3.0' step='0.05' value='1'></div>" +
         "<div class='row'><span>Spin Y</span><input id='in-ry' type='range' min='-3.14' max='3.14' step='0.05' value='0'></div>" +
-        "<h3>PBR Material</h3>" +
+        "<h3>PBR & Pigment Presets</h3>" +
         "<div class='row'><span>Roughness</span><input id='in-rough' type='range' min='0.08' max='1.0' step='0.02' value='0.35'></div>" +
         "<div class='row'><span>Metallic</span><input id='in-metal' type='range' min='0.0' max='1.0' step='0.02' value='0.20'></div>" +
+        "<div class='grid2' style='margin-top:6px'>" +
+          "<button id='pig-1'>Cobalt</button>" +
+          "<button id='pig-2'>Ochre</button>" +
+          "<button id='pig-3'>Verdigris</button>" +
+          "<button id='pig-4'>Limestone</button>" +
+          "<button id='pig-5'>Titanium</button>" +
+          "<button id='pig-6'>Brass</button>" +
+        "</div>" +
         "<h3>Sun and Exposure</h3>" +
         "<div class='row'><span>Sun Az</span><input id='in-saz' type='range' min='-3.14' max='3.14' step='0.05' value='0.72'></div>" +
         "<div class='row'><span>Sun Elev</span><input id='in-sel' type='range' min='0.05' max='1.45' step='0.03' value='0.52'></div>" +
         "<div class='row'><span>Exposure</span><input id='in-exp' type='range' min='0.4' max='2.4' step='0.05' value='1.15'></div>" +
+        "<h3>Ecosystem Superstack</h3>" +
+        "<div id='eco-status' style='font-size:11.5px;opacity:0.82;line-height:1.45'>BuildLang WASM kernel active (window.superframeAPI ready)</div>" +
       "</aside>" +
     "</div>" +
     "<footer class='foot'>" +
@@ -1467,6 +1735,7 @@ fn refresh_ui() -> i64 ~ Foreign {
         let _l2: i64 = dom_text("sel-label", "None");
     }
     SCENE_DIRTY = true;
+    MESH_DIRTY = true;
     0
 }
 
@@ -1478,6 +1747,8 @@ pub fn on_action(tag: i64) -> i64 ~ Foreign {
     else if tag == 5 { let _id: i64 = add_torus(0.0, 1.5, -1.5); }
     else if tag == 6 { let _id: i64 = add_terrain(0.0, 0.0, 0.0); }
     else if tag == 7 { let _id: i64 = add_lantern(0.0, 1.4, 0.0); }
+    else if tag == 8 { let _id: i64 = add_ruined_wall(0.0, 0.0, -1.2); }
+    else if tag == 9 { let _id: i64 = add_penrose_crystal(0.0, 0.3, 0.0); }
     else if tag == 10 { let _m: i64 = mod_subdivide(SEL_ID); }
     else if tag == 11 { let _m: i64 = mod_extrude_top(SEL_ID); }
     else if tag == 12 { let _m: i64 = mod_displace(SEL_ID); }
@@ -1487,8 +1758,12 @@ pub fn on_action(tag: i64) -> i64 ~ Foreign {
         if SEL_ID >= 0 {
             let s: usize = SEL_ID as usize;
             let _rn: i64 = recompute_normals_range(OBJ_V_OFF[s], OBJ_V_CNT[s], OBJ_I_OFF[s], OBJ_I_CNT[s]);
+            MESH_DIRTY = true;
         }
     }
+    else if tag == 16 { let _m: i64 = mod_lod_decimate(SEL_ID); }
+    else if tag == 17 { let _id: i64 = add_phyllotaxis_spire(1.8, 0.0, 1.0); }
+    else if tag == 18 { let _id: i64 = add_silicon_wafer(-1.6, 0.1, 1.2); }
     else if tag == 20 {
         if UNDO_VALID && UNDO_ID >= 0 {
             let s: usize = UNDO_ID as usize;
@@ -1498,10 +1773,11 @@ pub fn on_action(tag: i64) -> i64 ~ Foreign {
             OBJ_SX[s] = UNDO_SX; OBJ_SY[s] = UNDO_SY; OBJ_SZ[s] = UNDO_SZ;
             OBJ_RY[s] = UNDO_RY;
             UNDO_VALID = false;
+            MESH_DIRTY = true;
             let _st: i64 = dom_text("status-msg", "Undo restored previous mesh state");
         }
     }
-    else if tag == 21 { WIRE_MODE = !WIRE_MODE; }
+    else if tag == 21 { WIRE_MODE = !WIRE_MODE; MESH_DIRTY = true; }
     else if tag == 22 { CAM_ORTHO = !CAM_ORTHO; }
     else if tag == 23 {
         if SEL_ID >= 0 {
@@ -1514,16 +1790,20 @@ pub fn on_action(tag: i64) -> i64 ~ Foreign {
     }
     else if tag == 24 {
         THEME_DAY = !THEME_DAY;
+        GRID_DIRTY = true;
         let _a: i64 = dom_attr("root", "data-theme", if THEME_DAY { "day" } else { "ocean" });
     }
     else if tag == 25 {
         if SEL_ID >= 0 {
             OBJ_ALIVE[SEL_ID as usize] = 0;
             SEL_ID = -1;
+            MESH_DIRTY = true;
         }
     }
     else if tag == 30 { let _b: i64 = export_scene_obj(); }
     else if tag == 31 { let _b: i64 = export_scene_stl(); }
+    else if tag >= 40 && tag <= 44 { SHADE_MODE = tag - 40; SCENE_DIRTY = true; return 0; }
+    else if tag >= 51 && tag <= 56 { let _p: i64 = apply_pigment_preset(SEL_ID, tag - 50); }
     let _u: i64 = refresh_ui();
     0
 }
@@ -1545,6 +1825,7 @@ pub fn on_slider(tag: i64) -> i64 ~ Foreign {
     else if tag == 6 { OBJ_ROUGH[s] = dom_val("in-rough"); }
     else if tag == 7 { OBJ_METAL[s] = dom_val("in-metal"); }
     SCENE_DIRTY = true;
+    MESH_DIRTY = true;
     0
 }
 
@@ -1604,12 +1885,28 @@ fn wire_events() -> i64 ~ Foreign {
     let _e5: i64 = dom_on("add-torus", "click", "on_action", 5);
     let _e6: i64 = dom_on("add-terrain", "click", "on_action", 6);
     let _e7: i64 = dom_on("add-lantern", "click", "on_action", 7);
+    let _e8: i64 = dom_on("add-wall", "click", "on_action", 8);
+    let _e9: i64 = dom_on("add-penrose", "click", "on_action", 9);
+    let _e17: i64 = dom_on("add-phyl", "click", "on_action", 17);
+    let _e18: i64 = dom_on("add-wafer", "click", "on_action", 18);
     let _e10: i64 = dom_on("mod-sub", "click", "on_action", 10);
     let _e11: i64 = dom_on("mod-ext", "click", "on_action", 11);
     let _e12: i64 = dom_on("mod-disp", "click", "on_action", 12);
     let _e13: i64 = dom_on("mod-taper", "click", "on_action", 13);
     let _e14: i64 = dom_on("mod-mir", "click", "on_action", 14);
     let _e15: i64 = dom_on("mod-nrm", "click", "on_action", 15);
+    let _e16: i64 = dom_on("mod-lod", "click", "on_action", 16);
+    let _sh0: i64 = dom_on("sh-pbr", "click", "on_action", 40);
+    let _sh1: i64 = dom_on("sh-clay", "click", "on_action", 41);
+    let _sh2: i64 = dom_on("sh-nrm", "click", "on_action", 42);
+    let _sh3: i64 = dom_on("sh-imp", "click", "on_action", 43);
+    let _sh4: i64 = dom_on("sh-hal", "click", "on_action", 44);
+    let _pg1: i64 = dom_on("pig-1", "click", "on_action", 51);
+    let _pg2: i64 = dom_on("pig-2", "click", "on_action", 52);
+    let _pg3: i64 = dom_on("pig-3", "click", "on_action", 53);
+    let _pg4: i64 = dom_on("pig-4", "click", "on_action", 54);
+    let _pg5: i64 = dom_on("pig-5", "click", "on_action", 55);
+    let _pg6: i64 = dom_on("pig-6", "click", "on_action", 56);
     let _e20: i64 = dom_on("btn-undo", "click", "on_action", 20);
     let _e21: i64 = dom_on("btn-wire", "click", "on_action", 21);
     let _e22: i64 = dom_on("btn-ortho", "click", "on_action", 22);
