@@ -212,7 +212,7 @@ export function startStudio(port = 8743) {
         const outDir = join(CACHE_DIR, 'forma-out');
         mkdirSync(outDir, { recursive: true });
         const formaRes = await runProcess('buildc', ['forma', '--pipe', pipe, '-o', outDir, '--json'], 20000);
-        const objPath = join(outDir, 'model.obj');
+        const objPath = join(outDir, 'forma_part.obj');
         const obj = existsSync(objPath) ? readFileSync(objPath, 'utf8') : '';
         res.writeHead(200, { ...head, 'content-type': 'application/json' }).end(JSON.stringify({ ...formaRes, obj }));
         return;
